@@ -93,34 +93,64 @@ function renderGraph(data) {
     const container = document.getElementById('graphContainer');
     container.innerHTML = '';
     
+    // Check if dark mode is enabled
+    const isDarkMode = document.body.classList.contains('dark-mode');
+    
     const options = {
         nodes: {
             shape: 'dot',
             size: 16,
             font: {
                 size: 14,
-                color: '#e1e8ed'
+                color: isDarkMode ? '#00ff00' : '#000000',
+                face: 'MS Sans Serif, Arial'
             },
             borderWidth: 2,
             shadow: true
         },
         edges: {
             width: 2,
-            color: { color: '#38444d', highlight: '#667eea' },
+            color: { 
+                color: isDarkMode ? '#333' : '#000000', 
+                highlight: isDarkMode ? '#00ff00' : '#000080'
+            },
             smooth: {
                 type: 'continuous'
             },
             font: {
-                size: 11,
-                color: '#8899a6',
-                background: '#15202b'
+                size: 12,
+                color: '#000000',
+                background: isDarkMode ? '#2b2b2b' : '#ffffff',
+                strokeWidth: 3,
+                strokeColor: isDarkMode ? '#2b2b2b' : '#ffffff',
+                face: 'MS Sans Serif, Arial'
             }
         },
         groups: {
-            Person: { color: { background: '#1DA1F2', border: '#0d8bd9' } },
-            Organization: { color: { background: '#17bf63', border: '#14a854' } },
-            Event: { color: { background: '#ffad1f', border: '#e69a1a' } },
-            Location: { color: { background: '#e0245e', border: '#c41e50' } }
+            Person: { 
+                color: { 
+                    background: isDarkMode ? '#0066cc' : '#1DA1F2', 
+                    border: isDarkMode ? '#003d7a' : '#0d8bd9' 
+                } 
+            },
+            Organization: { 
+                color: { 
+                    background: isDarkMode ? '#00aa00' : '#17bf63', 
+                    border: isDarkMode ? '#006600' : '#14a854' 
+                } 
+            },
+            Event: { 
+                color: { 
+                    background: isDarkMode ? '#cc8800' : '#ffad1f', 
+                    border: isDarkMode ? '#996600' : '#e69a1a' 
+                } 
+            },
+            Location: { 
+                color: { 
+                    background: isDarkMode ? '#cc0044' : '#e0245e', 
+                    border: isDarkMode ? '#880033' : '#c41e50' 
+                } 
+            }
         },
         physics: {
             enabled: true,
@@ -201,7 +231,15 @@ async function showNodeDetails(nodeId) {
         }
         
         if (entity.source_documents && entity.source_documents.length > 0) {
-            html += `<p><strong>Source Documents:</strong> ${entity.source_documents.length}</p>`;
+            html += `<p><strong>Source Documents (${entity.source_documents.length}):</strong></p><ul>`;
+            entity.source_documents.slice(0, 5).forEach(docPath => {
+                const fileName = docPath.split('/').pop();
+                html += `<li><a href="#" class="view-doc-link" data-path="${docPath}" style="color: #74c0fc; text-decoration: underline;">${fileName}</a></li>`;
+            });
+            if (entity.source_documents.length > 5) {
+                html += `<li style="color: #aaa; font-style: italic;">... and ${entity.source_documents.length - 5} more</li>`;
+            }
+            html += '</ul>';
         }
         
         html += '</div>';
@@ -225,8 +263,9 @@ async function showNodeDetails(nodeId) {
                 }
                 if (rel.source_document) {
                     const fileName = rel.source_document.split('/').pop();
+                    const evidenceText = rel.evidence || '';
                     html += `<div style="font-size: 0.9em; margin-top: 5px;">`;
-                    html += `<span style="color: #aaa;">Source:</span> <a href="#" class="view-doc-link" data-path="${rel.source_document}" style="color: #74c0fc; text-decoration: underline;">${fileName}</a>`;
+                    html += `<span style="color: #aaa;">Source:</span> <a href="#" class="view-doc-link" data-path="${rel.source_document}" data-evidence="${encodeURIComponent(evidenceText)}" style="color: #74c0fc; text-decoration: underline;">${fileName}</a>`;
                     html += `</div>`;
                 }
                 html += `</div>`;
@@ -241,7 +280,8 @@ async function showNodeDetails(nodeId) {
             link.addEventListener('click', async (e) => {
                 e.preventDefault();
                 const docPath = link.getAttribute('data-path');
-                await showDocumentViewer(docPath);
+                const evidenceText = decodeURIComponent(link.getAttribute('data-evidence') || '');
+                await showDocumentViewer(docPath, evidenceText);
             });
         });
     } catch (error) {
@@ -250,7 +290,7 @@ async function showNodeDetails(nodeId) {
     }
 }
 
-async function showDocumentViewer(docPath) {
+async function showDocumentViewer(docPath, searchQuery = '') {
     try {
         // Create modal if it doesn't exist
         let modal = document.getElementById('documentViewerModal');
@@ -269,14 +309,15 @@ async function showDocumentViewer(docPath) {
                 overflow: auto;
             `;
             modal.innerHTML = `
-                <div style="max-width: 900px; margin: 50px auto; background: #1e1e2e; border-radius: 8px; box-shadow: 0 4px 20px rgba(0,0,0,0.5);">
+                <div style="max-width: 1200px; margin: 50px auto; background: #1e1e2e; border-radius: 8px; box-shadow: 0 4px 20px rgba(0,0,0,0.5);">
                     <div style="padding: 20px; border-bottom: 1px solid #444;">
                         <div style="display: flex; justify-content: space-between; align-items: center;">
                             <h3 id="docViewerTitle" style="margin: 0; color: #fff;">Document Viewer</h3>
                             <button id="closeDocViewer" style="background: #dc3545; color: white; border: none; padding: 8px 16px; border-radius: 4px; cursor: pointer;">Close</button>
                         </div>
+                        <div id="searchInfo" style="margin-top: 10px; font-size: 0.9em; color: #aaa;"></div>
                     </div>
-                    <div id="docViewerContent" style="padding: 20px; max-height: 70vh; overflow-y: auto; color: #ddd; font-family: monospace; white-space: pre-wrap; line-height: 1.6;">
+                    <div id="docViewerContent" style="padding: 0; max-height: 70vh; overflow-y: auto; color: #ddd; font-family: 'Courier New', monospace; font-size: 13px; line-height: 1.5;">
                         Loading...
                     </div>
                 </div>
@@ -299,13 +340,175 @@ async function showDocumentViewer(docPath) {
         // Show modal
         modal.style.display = 'block';
         
-        // Fetch document content
-        const response = await fetch(`${window.app.API_BASE_URL}/documents/view/${docPath}`);
+        // Fetch document content - remove leading slash to avoid double-slash in URL
+        const cleanPath = docPath.startsWith('/') ? docPath.substring(1) : docPath;
+        const response = await fetch(`${window.app.API_BASE_URL}/documents/view/${cleanPath}`);
         const data = await response.json();
         
         if (response.ok) {
             document.getElementById('docViewerTitle').textContent = data.file_name || 'Document Viewer';
-            document.getElementById('docViewerContent').textContent = data.content || 'No content available';
+            
+            const contentDiv = document.getElementById('docViewerContent');
+            const fullContent = data.content || '';
+            const lines = data.lines || fullContent.split('\n');
+            
+            // Find all occurrences of the search query (case-insensitive)
+            let matchPositions = [];
+            let firstMatchLine = -1;
+            let matchLines = new Set();
+            
+            if (searchQuery && searchQuery.trim().length >= 10) {
+                // Strip quotes from search query - LLM might include them but document won't have them
+                let searchText = searchQuery.trim();
+                // Remove leading/trailing quotes
+                searchText = searchText.replace(/^["']|["']$/g, '');
+                
+                const searchLower = searchText.toLowerCase().trim();
+                const searchClean = searchLower.replace(/['"◆]/g, '').replace(/\s+/g, ' ').trim();
+                
+                // Build cleaned version of full content to check if match exists at all
+                const contentClean = fullContent.toLowerCase().replace(/['"◆]/g, '').replace(/\s+/g, ' ');
+                
+                // Check if the search text exists anywhere in the document
+                if (contentClean.includes(searchClean)) {
+                    matchPositions.push(1); // Just mark that we found at least one match
+                    
+                    // Now find which specific lines contain (part of) the match
+                    // We need to search for substrings of the search query in each line
+                    for (let i = 0; i < lines.length; i++) {
+                        const lineClean = lines[i].toLowerCase().replace(/['"◆]/g, '').replace(/\s+/g, ' ').trim();
+                        
+                        // Check if this line contains any substantial part of the search
+                        // For long quotes, check if line contains at least a meaningful chunk
+                        const words = searchClean.split(' ');
+                        
+                        // Check for full match first
+                        if (lineClean.includes(searchClean)) {
+                            matchLines.add(i);
+                        } else if (words.length > 3) {
+                            // For multi-word searches, check if line has consecutive words from the search
+                            // This handles multi-line quotes
+                            for (let j = 0; j < words.length - 2; j++) {
+                                const chunk = words.slice(j, Math.min(j + 5, words.length)).join(' ');
+                                if (chunk.length > 15 && lineClean.includes(chunk)) {
+                                    matchLines.add(i);
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    
+                    // Set first match line for scrolling
+                    if (matchLines.size > 0) {
+                        firstMatchLine = Math.min(...matchLines);
+                    }
+                }
+                
+                // Update search info
+                const searchInfo = document.getElementById('searchInfo');
+                if (matchPositions.length > 0) {
+                    searchInfo.textContent = `Found ${matchPositions.length} match${matchPositions.length > 1 ? 'es' : ''} for evidence quote`;
+                    searchInfo.style.color = '#51cf66';
+                } else {
+                    searchInfo.textContent = 'Evidence quote not found in document (may be paraphrased)';
+                    searchInfo.style.color = '#ffd43b';
+                }
+            } else {
+                document.getElementById('searchInfo').textContent = '';
+            }
+            
+            // Build HTML with highlighting
+            let html = '<div style="display: flex;">';
+            
+            // Line numbers column
+            html += '<div style="background: #15151f; padding: 20px 10px; text-align: right; color: #666; user-select: none; border-right: 1px solid #333;">';
+            for (let i = 1; i <= lines.length; i++) {
+                html += `<div style="line-height: 1.5;">${i}</div>`;
+            }
+            html += '</div>';
+            
+            // Content column with search highlighting
+            html += '<div style="flex: 1; padding: 20px; overflow-x: auto;">';
+            
+            if (searchQuery && searchQuery.trim().length >= 10 && matchPositions.length > 0) {
+                // Highlight matches in the content using the matchLines we found
+                // Strip quotes from search for highlighting (same as we did for searching)
+                let searchText = searchQuery.trim().replace(/^["']|["']$/g, '');
+                const searchLower = searchText.toLowerCase().trim();
+                const searchClean = searchLower.replace(/['"◆]/g, '');
+                
+                lines.forEach((line, idx) => {
+                    const lineNum = idx + 1;
+                    const lineLower = line.toLowerCase();
+                    const lineClean = lineLower.replace(/['"◆]/g, '');
+                    
+                    // Check if this line was identified as containing a match
+                    if (matchLines.has(idx)) {
+                        // Find where in this line the match might be (or part of it)
+                        const matchIndex = lineClean.indexOf(searchClean);
+                        
+                        if (matchIndex !== -1) {
+                            // Full match found in this line - highlight it
+                            // Map back to original line position (accounting for removed quotes)
+                            let actualIndex = 0;
+                            let cleanCharCount = 0;
+                            for (let i = 0; i < line.length && cleanCharCount < matchIndex; i++) {
+                                if (!['"', "'", '◆'].includes(line[i])) {
+                                    cleanCharCount++;
+                                }
+                                actualIndex = i + 1;
+                            }
+                            
+                            // Find match length in original (might include quotes we're ignoring)
+                            let matchEnd = actualIndex;
+                            let matchedCleanChars = 0;
+                            for (let i = actualIndex; i < line.length && matchedCleanChars < searchClean.length; i++) {
+                                if (!['"', "'", '◆'].includes(line[i])) {
+                                    matchedCleanChars++;
+                                }
+                                matchEnd = i + 1;
+                            }
+                            
+                            const before = line.substring(0, actualIndex);
+                            const match = line.substring(actualIndex, matchEnd);
+                            const after = line.substring(matchEnd);
+                            
+                            const escapeBefore = before.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/ /g, '&nbsp;');
+                            const escapeMatch = match.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/ /g, '&nbsp;');
+                            const escapeAfter = after.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/ /g, '&nbsp;');
+                            
+                            html += `<div id="line-${lineNum}" style="line-height: 1.5; background: #3d3d00; padding: 2px 4px; margin: -2px -4px; border-left: 3px solid #ffd43b;">${escapeBefore}<mark style="background: #ffd43b; color: #000; padding: 1px 2px; font-weight: bold;">${escapeMatch}</mark>${escapeAfter}</div>`;
+                        } else {
+                            // Partial match (multi-line quote) - just highlight the whole line
+                            const escapedLine = line.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/ /g, '&nbsp;');
+                            html += `<div id="line-${lineNum}" style="line-height: 1.5; background: #3d3d00; padding: 2px 4px; margin: -2px -4px; border-left: 3px solid #ffd43b;">${escapedLine}</div>`;
+                        }
+                    } else {
+                        const escapedLine = line.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/ /g, '&nbsp;');
+                        html += `<div id="line-${lineNum}" style="line-height: 1.5;">${escapedLine || '&nbsp;'}</div>`;
+                    }
+                });
+            } else {
+                // No search - just render normally
+                lines.forEach((line, idx) => {
+                    const lineNum = idx + 1;
+                    const escapedLine = line.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/ /g, '&nbsp;');
+                    html += `<div id="line-${lineNum}" style="line-height: 1.5;">${escapedLine || '&nbsp;'}</div>`;
+                });
+            }
+            
+            html += '</div></div>';
+            contentDiv.innerHTML = html;
+            
+            // Auto-scroll to first match
+            if (firstMatchLine >= 0) {
+                setTimeout(() => {
+                    const targetLine = document.getElementById(`line-${firstMatchLine + 1}`);
+                    if (targetLine) {
+                        targetLine.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                    }
+                }, 100);
+            }
         } else {
             document.getElementById('docViewerContent').textContent = `Error: ${data.error}`;
         }

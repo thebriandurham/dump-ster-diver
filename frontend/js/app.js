@@ -1,5 +1,6 @@
 // Main application controller
-const API_BASE_URL = 'http://localhost:4456';
+// Use current hostname instead of hardcoded localhost for network access
+const API_BASE_URL = `http://${window.location.hostname}:4456`;
 
 // Global state
 let currentView = 'graph';
@@ -7,10 +8,13 @@ let statsRefreshInterval = null;
 
 // Initialize application
 document.addEventListener('DOMContentLoaded', () => {
-    console.log('Knowledge Graph Forensics System initialized');
+    console.log('Epstein Explorer initialized');
     
     // Setup navigation
     setupNavigation();
+    
+    // Setup dark mode
+    setupDarkMode();
     
     // Load initial stats
     loadStats();
@@ -136,6 +140,53 @@ function debounce(func, wait) {
         clearTimeout(timeout);
         timeout = setTimeout(later, wait);
     };
+}
+
+// Dark Mode
+function setupDarkMode() {
+    const darkModeToggle = document.getElementById('darkModeToggle');
+    
+    // Load saved preference
+    const savedMode = localStorage.getItem('darkMode');
+    if (savedMode === 'enabled') {
+        enableDarkMode();
+    }
+    
+    // Setup toggle
+    darkModeToggle.addEventListener('click', () => {
+        const isDarkMode = document.body.classList.contains('dark-mode');
+        if (isDarkMode) {
+            disableDarkMode();
+        } else {
+            enableDarkMode();
+        }
+    });
+}
+
+function enableDarkMode() {
+    document.body.classList.add('dark-mode');
+    localStorage.setItem('darkMode', 'enabled');
+    const toggle = document.getElementById('darkModeToggle');
+    if (toggle) {
+        toggle.textContent = '🌙 Dark Mode';
+    }
+    // Refresh graph if in graph view to update colors
+    if (currentView === 'graph' && typeof window.refreshGraph === 'function') {
+        window.refreshGraph();
+    }
+}
+
+function disableDarkMode() {
+    document.body.classList.remove('dark-mode');
+    localStorage.setItem('darkMode', 'disabled');
+    const toggle = document.getElementById('darkModeToggle');
+    if (toggle) {
+        toggle.textContent = '☀️ Light Mode';
+    }
+    // Refresh graph if in graph view to update colors
+    if (currentView === 'graph' && typeof window.refreshGraph === 'function') {
+        window.refreshGraph();
+    }
 }
 
 // Export for use in other modules

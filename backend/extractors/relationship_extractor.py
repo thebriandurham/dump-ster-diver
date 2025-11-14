@@ -105,38 +105,49 @@ class RelationshipExtractor:
     def _extract_with_llm(self, text: str, entities: List[Entity]) -> List[Relationship]:
         """Use LLM to extract relationships from text"""
         
-        # Truncate very long texts
-        max_length = 6000
-        if len(text) > max_length:
-            text = text[:max_length] + "\n[... text truncated ...]"
+        # Truncate very long texts - store what the LLM actually sees
+        max_length = 8000  # Use consistent limit
+        truncated_for_llm = text
+        was_truncated = False
         
-        # Build entity list for prompt - limit to 30 entities
-        entity_names = [e.name for e in entities[:30]]
+        if len(text) > max_length:
+            truncated_for_llm = text[:max_length]
+            was_truncated = True
+            logger.info(f"Truncating text from {len(text)} to {max_length} characters for LLM")
+        
+        # Build entity list for prompt - limit to 50 entities
+        entity_names = [e.name for e in entities[:50]]
         
         # Improved prompt with clearer instructions
         prompt = f"""Extract relationships ONLY if explicitly stated in the text. Do not infer or assume.
 
 Output format (JSON array):
 [
-{{"source":"PersonA","target":"CompanyB","type":"WORKS_FOR","confidence":0.9,"evidence":"direct quote"}}
+{{"source":"PersonA","target":"CompanyB","type":"WORKS_FOR","confidence":0.9,"evidence":"exact quote from text"}}
 ]
 
 Entities found: {", ".join(entity_names)}
 
 Document text:
-{text[:5000]}
+{truncated_for_llm}
 
 Relationship types (use ONLY these):
-- WORKS_FOR: employment, leadership (CEO of, works at)
-- ATTENDED: participation in events
-- LOCATED_AT: physical presence/location (person in city, office in building)
-- MENTIONED_IN: one entity mentions another
+PROFESSIONAL: WORKS_FOR, BOARD_MEMBER_OF, FOUNDER_OF, PARTNER_IN
+PERSONAL: KNOWS, RELATED_TO, ASSOCIATED_WITH
+FINANCIAL: OWNS, PAID, RECEIVED_PAYMENT_FROM, INVESTED_IN
+LOCATION/EVENT: ATTENDED, LOCATED_AT, TRAVELED_TO, MET_WITH
+OTHER: MENTIONED_IN
 
-Rules:
+CRITICAL RULES:
 1. ONLY extract relationships EXPLICITLY stated in the text
 2. Source and target MUST be from the entities list above
 3. Use lower confidence (0.5-0.7) if the relationship is implied or uncertain
-4. Include a short quote as evidence
+4. Evidence MUST be a SINGLE EXACT QUOTE copied word-for-word from the document text above
+   - DO NOT paraphrase or summarize
+   - DO NOT combine multiple quotes
+   - COPY the exact words, punctuation, and spacing from the text
+   - Pick ONE sentence or phrase that best shows the relationship
+   - Keep quotes under 200 characters when possible
 5. If no clear relationships: []
 
 Output ONLY the JSON array starting with [. No explanations."""
@@ -152,9 +163,9 @@ Output ONLY the JSON array starting with [. No explanations."""
                 model=self.text_model,
                 prompt=prompt,
                 options={
-                    'temperature': 0.2,  # Lower temp for more factual extraction
+                    'temperature': 0.1,  # Very low for predictable JSON output
                     'top_p': 0.9,
-                    'num_predict': 768,  # Enough for several relationships
+                    'num_predict': 2048,  # Enough for many relationships with evidence
                 }
             )
             
@@ -202,16 +213,60 @@ Output ONLY the JSON array starting with [. No explanations."""
                         logger.warning(f"Skipping relationship - unknown type '{rel_type_str}'. Valid types: {[rt.name for rt in RelationshipType]}")
                         continue
                     
+                    evidence_text = rel_data.get('evidence', '')
+                    
+                    # Check if evidence quote actually exists in the document (not paraphrased)
+                    if evidence_text and len(evidence_text.strip()) >= 10:
+                        # Strip leading/trailing quotes that LLM might have added
+                        evidence_stripped = evidence_text.strip()
+                        evidence_stripped = evidence_stripped.strip('"\'')
+                        
+                        evidence_clean = evidence_stripped.lower()
+                        # Normalize: remove ALL quotes (not just leading/trailing) and whitespace
+                        evidence_normalized = ' '.join(evidence_clean.split())
+                        evidence_normalized = evidence_normalized.replace('"', '').replace("'", '').replace('◆', '')
+                        
+                        text_clean = truncated_for_llm.lower()
+                        text_normalized = ' '.join(text_clean.split())
+                        text_normalized = text_normalized.replace('"', '').replace("'", '').replace('◆', '')
+                        
+                        if evidence_normalized not in text_normalized:
+                            logger.warning(f"Evidence quote NOT FOUND in document - LLM may have paraphrased: '{evidence_text[:80]}...'")
+                        else:
+                            logger.debug(f"Evidence quote verified in document: '{evidence_stripped[:60]}...'")
+                    
+                    # Validate that the evidence actually contains or is near the entities being linked
+                    # We pass the truncated text to search in what the LLM actually saw
+                    is_valid, confidence_penalty = self._validate_evidence_contains_entities(
+                        evidence_text, 
+                        rel_data['source'], 
+                        rel_data['target'],
+                        truncated_for_llm
+                    )
+                    
+                    if not is_valid:
+                        logger.warning(f"Evidence validation failed for {rel_data['source']} -> {rel_data['target']})")
+                    
+                    # Apply confidence penalty
+                    original_confidence = float(rel_data.get('confidence', 0.5))
+                    adjusted_confidence = max(0.1, original_confidence - confidence_penalty)
+                    
+                    if confidence_penalty > 0:
+                        logger.debug(f"Applied confidence penalty: {original_confidence:.2f} -> {adjusted_confidence:.2f} (penalty: {confidence_penalty:.2f})")
+                    
+                    # Line numbers are no longer used - frontend searches for quotes directly
                     relationship = Relationship(
                         source=rel_data['source'],
                         target=rel_data['target'],
                         relationship_type=RelationshipType[rel_type_str],
-                        confidence=float(rel_data.get('confidence', 0.5)),
-                        evidence=rel_data.get('evidence', ''),
-                        properties=rel_data.get('properties', {})
+                        confidence=adjusted_confidence,
+                        evidence=evidence_text,
+                        properties=rel_data.get('properties', {}),
+                        evidence_line_start=0,
+                        evidence_line_end=0
                     )
                     relationships.append(relationship)
-                    logger.debug(f"Created relationship: {relationship.source} --{relationship.relationship_type.name}--> {relationship.target}")
+                    logger.debug(f"Created relationship: {relationship.source} --{relationship.relationship_type.name}--> {relationship.target} (confidence: {adjusted_confidence:.2f})")
                 
                 except Exception as e:
                     logger.warning(f"Could not create relationship from {rel_data}: {e}")
@@ -224,10 +279,34 @@ Output ONLY the JSON array starting with [. No explanations."""
             return []
     
     def _parse_llm_response(self, response_text: str) -> List[Dict[str, Any]]:
-        """Parse LLM JSON response"""
+        """Parse LLM JSON response with robust error handling"""
+        # Strip common preambles and markdown code blocks
+        cleaned = response_text.strip()
+        
+        # Remove markdown code blocks
+        if cleaned.startswith('```'):
+            lines = cleaned.split('\n')
+            # Remove first line (```json or similar)
+            if lines[0].startswith('```'):
+                lines = lines[1:]
+            # Remove last line if it's ```
+            if lines and lines[-1].strip() == '```':
+                lines = lines[:-1]
+            cleaned = '\n'.join(lines).strip()
+        
+        # Try to find the actual JSON content
+        # Look for array start
+        array_start = cleaned.find('[')
+        if array_start > 0:
+            # There's text before the array, remove it
+            preamble = cleaned[:array_start].strip()
+            if preamble:
+                logger.debug(f"Removed preamble: {preamble[:100]}")
+            cleaned = cleaned[array_start:]
+        
         try:
             # Try direct JSON parse
-            parsed = json.loads(response_text)
+            parsed = json.loads(cleaned)
             
             # Prefer direct array (what we asked for)
             if isinstance(parsed, list):
@@ -239,7 +318,7 @@ Output ONLY the JSON array starting with [. No explanations."""
                 logger.warning(f"LLM returned wrapped format instead of array. Keys: {list(parsed.keys())}")
                 
                 # Try common wrapper keys
-                for key in ['relationships', 'json', 'user_output', 'response', 'result']:
+                for key in ['relationships', 'json', 'user_output', 'response', 'result', 'data']:
                     if key in parsed:
                         inner_data = parsed[key]
                         if isinstance(inner_data, str):
@@ -257,19 +336,94 @@ Output ONLY the JSON array starting with [. No explanations."""
                 return []
         
         except json.JSONDecodeError as e:
-            logger.warning(f"JSON parse error: {e}. Attempting regex extraction...")
+            logger.warning(f"JSON parse error: {e}. Attempting advanced extraction...")
             
-            # Last resort: extract JSON array using regex
-            json_match = re.search(r'\[.*\]', response_text, re.DOTALL)
-            if json_match:
-                try:
-                    result = json.loads(json_match.group(0))
-                    logger.info("Successfully extracted array using regex")
-                    return result
-                except:
-                    logger.error("Regex extraction failed")
+            # Strategy 1: Find balanced brackets
+            try:
+                array_start = response_text.find('[')
+                if array_start >= 0:
+                    # Find matching closing bracket
+                    bracket_count = 0
+                    for i in range(array_start, len(response_text)):
+                        if response_text[i] == '[':
+                            bracket_count += 1
+                        elif response_text[i] == ']':
+                            bracket_count -= 1
+                            if bracket_count == 0:
+                                # Found matching bracket
+                                json_str = response_text[array_start:i+1]
+                                result = json.loads(json_str)
+                                logger.info("Successfully extracted array using bracket matching")
+                                return result
+            except Exception as bracket_error:
+                logger.debug(f"Bracket matching failed: {bracket_error}")
             
+            # Strategy 2: Try to extract just until first major error
+            try:
+                # Look for incomplete JSON and try to fix common issues
+                array_start = response_text.find('[')
+                if array_start >= 0:
+                    # Get text from [ onwards
+                    json_candidate = response_text[array_start:]
+                    
+                    # Try to find the last valid closing bracket
+                    for end_pos in range(len(json_candidate)-1, 0, -1):
+                        if json_candidate[end_pos] == ']':
+                            try:
+                                test_json = json_candidate[:end_pos+1]
+                                result = json.loads(test_json)
+                                logger.info("Successfully recovered partial JSON array")
+                                return result
+                            except:
+                                continue
+            except Exception as partial_error:
+                logger.debug(f"Partial JSON recovery failed: {partial_error}")
+            
+            logger.error("All JSON extraction strategies failed")
             return []
+    
+    def _validate_evidence_contains_entities(self, evidence: str, source_name: str, target_name: str, 
+                                            full_text: str) -> tuple[bool, float]:
+        """Validate that evidence actually contains or is near the entities being linked
+        
+        Returns:
+            Tuple of (is_valid, confidence_penalty) where confidence_penalty is 0.0-0.3
+        """
+        if not evidence or not evidence.strip():
+            logger.debug("Evidence is empty, validation failed")
+            return (False, 0.3)
+        
+        evidence_lower = evidence.lower()
+        source_lower = source_name.lower()
+        target_lower = target_name.lower()
+        
+        # Check if both entity names appear in the evidence
+        source_in_evidence = source_lower in evidence_lower
+        target_in_evidence = target_lower in evidence_lower
+        
+        if source_in_evidence and target_in_evidence:
+            logger.debug(f"Both entities found in evidence - validation passed")
+            return (True, 0.0)
+        
+        # Check for partial name matches (e.g., "John" for "John Smith")
+        source_parts = source_lower.split()
+        target_parts = target_lower.split()
+        
+        source_partial_match = any(part in evidence_lower for part in source_parts if len(part) > 3)
+        target_partial_match = any(part in evidence_lower for part in target_parts if len(part) > 3)
+        
+        if source_partial_match and target_partial_match:
+            logger.debug(f"Partial name matches found - validation passed with penalty")
+            return (True, 0.15)
+        
+        # If one entity is in evidence, that's still acceptable
+        if source_in_evidence or target_in_evidence:
+            logger.debug(f"One entity found in evidence - validation passed with penalty")
+            return (True, 0.15)
+        
+        # Validation failed - entities not found in evidence
+        logger.warning(f"Evidence validation failed: '{source_name}' and/or '{target_name}' not found in evidence: '{evidence[:100]}...'")
+        return (False, 0.3)
     
     def _deduplicate_relationships(self, relationships: List[Relationship]) -> List[Relationship]:
         """Remove duplicate relationships, keeping higher confidence ones"""

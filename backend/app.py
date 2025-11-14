@@ -35,6 +35,7 @@ processing_active = False
 processing_thread = None
 activity_log = []  # Recent activity entries for UI
 MAX_ACTIVITY_LOG_SIZE = 100
+current_text_model = Config.TEXT_MODEL  # Dynamically changeable model
 
 # Initialize components
 try:
@@ -507,18 +508,30 @@ def view_document(file_path):
         from pathlib import Path
         import os
         
-        # Normalize the path to prevent directory traversal
-        safe_path = Path(file_path).resolve()
+        # Handle both absolute paths and relative paths
+        # If path starts with 'data/', treat it as absolute from root
+        if file_path.startswith('data/'):
+            safe_path = Path('/') / file_path
+        elif file_path.startswith('/'):
+            safe_path = Path(file_path)
+        else:
+            # Relative path - join with data directory
+            safe_path = Path(Config.DATA_DIR) / file_path
+        
+        # Resolve to absolute path
+        safe_path = safe_path.resolve()
         data_dir = Path(Config.DATA_DIR).resolve()
         
         # Check if the file is within the data directory
         try:
             safe_path.relative_to(data_dir)
         except ValueError:
+            logger.warning(f"Access denied: {safe_path} is outside {data_dir}")
             return jsonify({'error': 'Access denied: file outside data directory'}), 403
         
         if not safe_path.exists():
-            return jsonify({'error': 'File not found on disk'}), 404
+            logger.warning(f"File not found: {safe_path}")
+            return jsonify({'error': f'File not found on disk: {safe_path}'}), 404
         
         # Read the file content
         try:
@@ -532,10 +545,15 @@ def view_document(file_path):
         # Get document metadata from Neo4j
         document = neo4j_client.get_document(str(file_path))
         
+        # Split content into lines for easier highlighting
+        lines = content.split('\n')
+        
         return jsonify({
             'file_path': str(file_path),
             'file_name': safe_path.name,
             'content': content,
+            'lines': lines,
+            'line_count': len(lines),
             'metadata': document if document else {}
         })
     
@@ -653,6 +671,65 @@ def clear_database():
         return jsonify({'message': 'Database and processing state cleared successfully'})
     except Exception as e:
         logger.error(f"Error clearing database: {e}")
+        return jsonify({'error': str(e)}), 500
+
+
+@app.route('/config/model', methods=['GET'])
+def get_model():
+    """Get current text model"""
+    try:
+        return jsonify({
+            'current_model': current_text_model,
+            'available_models': [
+                'llama3.2:3b',
+                'qwen3:4b-instruct',
+                'qwen3:8b'
+            ]
+        })
+    except Exception as e:
+        logger.error(f"Error getting model config: {e}")
+        return jsonify({'error': str(e)}), 500
+
+
+@app.route('/config/model', methods=['POST'])
+def set_model():
+    """Set text model (affects entity extraction, relationship extraction, and summarization)"""
+    try:
+        global current_text_model, entity_extractor, relationship_extractor, entity_matcher, document_summarizer
+        
+        # Check if processing is active
+        if processing_active:
+            return jsonify({'error': 'Cannot change model while processing is active. Stop processing first.'}), 400
+        
+        data = request.json
+        new_model = data.get('model')
+        
+        if not new_model:
+            return jsonify({'error': 'Model name required'}), 400
+        
+        # Validate model is in allowed list
+        allowed_models = ['llama3.2:3b', 'qwen3:4b-instruct', 'qwen3:8b', 'qwen3:30b-a3b-instruct-2507-fp16']
+        if new_model not in allowed_models:
+            return jsonify({'error': f'Invalid model. Must be one of: {", ".join(allowed_models)}'}), 400
+        
+        logger.info(f"Switching text model from {current_text_model} to {new_model}")
+        
+        # Update global model
+        current_text_model = new_model
+        
+        # Reinitialize components that use the text model
+        entity_extractor = EntityExtractor(Config.OLLAMA_HOST, current_text_model)
+        relationship_extractor = RelationshipExtractor(Config.OLLAMA_HOST, current_text_model)
+        entity_matcher = EntityMatcher(Config.OLLAMA_HOST, current_text_model)
+        document_summarizer = DocumentSummarizer(Config.OLLAMA_HOST, current_text_model)
+        
+        logger.info(f"Successfully switched to model: {new_model}")
+        return jsonify({
+            'message': f'Model changed to {new_model}',
+            'current_model': current_text_model
+        })
+    except Exception as e:
+        logger.error(f"Error setting model: {e}")
         return jsonify({'error': str(e)}), 500
 
 

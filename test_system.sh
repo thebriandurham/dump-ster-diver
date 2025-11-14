@@ -107,12 +107,13 @@ if curl -s http://localhost:11434/api/tags > /dev/null 2>&1; then
     ((PASSED++))
     
     # Check for required models
-    if curl -s http://localhost:11434/api/tags | grep -q "llama3.2:3b"; then
-        echo -e "${GREEN}✓ Text model (llama3.2:3b) is installed${NC}"
+    if curl -s http://localhost:11434/api/tags | grep -q "qwen3:4b-instruct"; then
+        echo -e "${GREEN}✓ Text model (qwen3:4b-instruct) is installed${NC}"
         ((PASSED++))
     else
         echo -e "${YELLOW}⚠ Text model not found${NC}"
-        echo "  Install with: ollama pull llama3.2:3b"
+        echo "  Install with: ollama pull qwen3:4b-instruct"
+        echo "  (Or use: llama3.2:3b or qwen3:8b)"
     fi
     
     if curl -s http://localhost:11434/api/tags | grep -q "qwen3-vl:8b"; then

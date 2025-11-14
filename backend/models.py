@@ -14,13 +14,36 @@ class EntityType(Enum):
 
 class RelationshipType(Enum):
     """Relationship types in the knowledge graph"""
+    # Email relationships
     SENT_TO = "SENT_TO"
     CC = "CC"
     BCC = "BCC"
-    MENTIONED_IN = "MENTIONED_IN"
+    
+    # Professional relationships
     WORKS_FOR = "WORKS_FOR"
+    BOARD_MEMBER_OF = "BOARD_MEMBER_OF"
+    FOUNDER_OF = "FOUNDER_OF"
+    PARTNER_IN = "PARTNER_IN"
+    
+    # Personal relationships
+    KNOWS = "KNOWS"
+    RELATED_TO = "RELATED_TO"
+    ASSOCIATED_WITH = "ASSOCIATED_WITH"
+    
+    # Financial relationships
+    OWNS = "OWNS"
+    PAID = "PAID"
+    RECEIVED_PAYMENT_FROM = "RECEIVED_PAYMENT_FROM"
+    INVESTED_IN = "INVESTED_IN"
+    
+    # Location/Event relationships
     ATTENDED = "ATTENDED"
     LOCATED_AT = "LOCATED_AT"
+    TRAVELED_TO = "TRAVELED_TO"
+    MET_WITH = "MET_WITH"
+    
+    # Other
+    MENTIONED_IN = "MENTIONED_IN"
     SIMILAR_TO = "SIMILAR_TO"
 
 @dataclass
@@ -58,6 +81,8 @@ class Relationship:
     evidence: str = ""
     properties: Dict[str, Any] = field(default_factory=dict)
     source_document: str = ""  # File path of the document this relationship was extracted from
+    evidence_line_start: int = 0  # Line number where evidence starts (0 if unknown)
+    evidence_line_end: int = 0  # Line number where evidence ends (0 if unknown)
     timestamp: str = field(default_factory=lambda: datetime.utcnow().isoformat())
     
     def to_dict(self) -> Dict[str, Any]:
@@ -70,6 +95,8 @@ class Relationship:
             'evidence': self.evidence,
             'properties': self.properties,
             'source_document': self.source_document,
+            'evidence_line_start': self.evidence_line_start,
+            'evidence_line_end': self.evidence_line_end,
             'timestamp': self.timestamp
         }
 

@@ -11,7 +11,7 @@ class Config:
     
     # Ollama Configuration
     OLLAMA_HOST = os.getenv('OLLAMA_HOST', 'http://host.docker.internal:11434')
-    TEXT_MODEL = os.getenv('TEXT_MODEL', 'llama3.2:3b')  # Faster for testing
+    TEXT_MODEL = os.getenv('TEXT_MODEL', 'qwen3:4b-instruct')  # Best balance of speed and quality
     VISION_MODEL = os.getenv('VISION_MODEL', 'qwen3-vl:8b')
     
     # Processing Configuration

@@ -134,6 +134,16 @@ class EntityMatcher:
         """Check if names are aliases or abbreviations of each other"""
         # Check if one is initials of the other
         if self._is_initials(name1, name2) or self._is_initials(name2, name1):
+            logger.debug(f"    Initials match: '{name1}' <-> '{name2}'")
+            return True
+        
+        # Check for first name + abbreviated last name
+        # e.g., "Jeffrey E." matches "Jeffrey Epstein"
+        if self._is_first_plus_initial(name1, name2):
+            logger.debug(f"    First+initial match (1->2): '{name1}' <-> '{name2}'")
+            return True
+        if self._is_first_plus_initial(name2, name1):
+            logger.debug(f"    First+initial match (2->1): '{name1}' <-> '{name2}'")
             return True
         
         # Check if one is contained in the other (e.g., "John Smith" vs "Smith")
@@ -143,6 +153,7 @@ class EntityMatcher:
         if norm1 in norm2 or norm2 in norm1:
             # But require at least some minimum length
             if min(len(norm1), len(norm2)) >= 4:
+                logger.debug(f"    Substring match: '{name1}' <-> '{name2}'")
                 return True
         
         return False
@@ -160,6 +171,44 @@ class EntityMatcher:
         norm1 = self._normalize_name(name1).replace(' ', '').replace('.', '')
         
         return norm1 == initials
+    
+    def _is_first_plus_initial(self, name1: str, name2: str) -> bool:
+        """Check if name1 is first name + last name initial (e.g., 'Jeffrey E.' vs 'Jeffrey Epstein')"""
+        parts1 = self._normalize_name(name1).split()
+        parts2 = self._normalize_name(name2).split()
+        
+        logger.debug(f"      _is_first_plus_initial: '{name1}' vs '{name2}'")
+        logger.debug(f"        Normalized parts: {parts1} vs {parts2}")
+        
+        # Need at least first and last name
+        if len(parts1) < 2 or len(parts2) < 2:
+            logger.debug(f"        Not enough parts")
+            return False
+        
+        # Check if first names match
+        if parts1[0] != parts2[0]:
+            logger.debug(f"        First names don't match: '{parts1[0]}' != '{parts2[0]}'")
+            return False
+        
+        # Check if last part of name1 is initial of last part of name2
+        # Handle cases like "e" matching "epstein"
+        last1 = parts1[-1].replace('.', '')
+        last2 = parts2[-1]
+        
+        logger.debug(f"        Last parts: '{last1}' vs '{last2}'")
+        
+        # Check if it's just a single letter (initial)
+        if len(last1) == 1 and last2.startswith(last1):
+            logger.debug(f"        Match! '{last1}' is initial of '{last2}'")
+            return True
+        
+        # Also check the reverse - if last2 is initial of last1
+        if len(last2) == 1 and last1.startswith(last2):
+            logger.debug(f"        Match! '{last2}' is initial of '{last1}'")
+            return True
+        
+        logger.debug(f"        No match")
+        return False
     
     def merge_entities(self, entities: List[Entity]) -> Entity:
         """Merge multiple entities into one canonical entity"""
@@ -202,6 +251,8 @@ class EntityMatcher:
     def find_similar_entities_in_db(self, entity: Entity, 
                                    existing_entities: List[Dict]) -> Optional[Dict]:
         """Find if this entity matches any existing entity in database"""
+        logger.debug(f"Checking '{entity.name}' against {len(existing_entities)} existing entities")
+        
         for existing in existing_entities:
             # Skip if different type
             if existing.get('entity_type') != entity.entity_type.value:
@@ -209,17 +260,27 @@ class EntityMatcher:
             
             # Calculate similarity
             similarity = self._calculate_name_similarity(entity.name, existing['name'])
+            logger.debug(f"  Comparing '{entity.name}' vs '{existing['name']}': similarity={similarity:.2f}")
             
             if similarity >= self.exact_match_threshold:
-                logger.debug(f"Found exact match: {entity.name} -> {existing['name']}")
+                logger.info(f"✓ Exact match: '{entity.name}' -> '{existing['name']}'")
                 return existing
+            
+            # Check for aliases/abbreviations (e.g., "Jeffrey E." matches "Jeffrey Epstein")
+            is_alias = self._are_aliases(entity.name, existing['name'])
+            if is_alias:
+                logger.info(f"✓ Alias match: '{entity.name}' -> '{existing['name']}'")
+                return existing
+            else:
+                logger.debug(f"  Not aliases: '{entity.name}' vs '{existing['name']}'")
             
             if similarity >= self.fuzzy_match_threshold:
                 # Additional context check
                 if self._check_db_context_match(entity, existing):
-                    logger.debug(f"Found fuzzy match: {entity.name} -> {existing['name']}")
+                    logger.info(f"✓ Fuzzy match: '{entity.name}' -> '{existing['name']}'")
                     return existing
         
+        logger.debug(f"No match found for '{entity.name}'")
         return None
     
     def _check_db_context_match(self, entity: Entity, db_entity: Dict) -> bool:

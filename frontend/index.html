@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Knowledge Graph Forensics System</title>
+    <title>Epstein Explorer</title>
     <link rel="stylesheet" href="css/style.css">
     
     <!-- External libraries -->
@@ -15,7 +15,20 @@
     <div class="container">
         <!-- Header -->
         <header class="header">
-            <h1>📊 Knowledge Graph Forensics System</h1>
+            <div class="title-bar">
+                <div class="title-bar-text">
+                    <img src="e-explorer.png" alt="Icon" class="title-bar-icon">
+                    Epstein Explorer
+                </div>
+                <div class="title-bar-controls">
+                    <button aria-label="Minimize"></button>
+                    <button aria-label="Maximize"></button>
+                    <button aria-label="Close"></button>
+                </div>
+            </div>
+            <div class="header-toolbar">
+                <button id="darkModeToggle" class="btn btn-small">☀️ Light Mode</button>
+            </div>
             <div class="header-stats" id="headerStats">
                 <span class="stat">
                     <span class="stat-label">Documents:</span>
@@ -134,6 +147,15 @@
                 <div class="view-header">
                     <h2>Document Processing</h2>
                     <div class="controls">
+                        <label style="margin-right: 15px;">
+                            LLM Model:
+                            <select id="modelSelector" class="model-selector">
+                                <option value="llama3.2:3b">llama3.2:3b (fast)</option>
+                                <option value="qwen3:4b-instruct" selected>qwen3:4b-instruct (balanced)</option>
+                                <option value="qwen3:8b">qwen3:8b (quality)</option>
+                                <option value="qwen3:30b-a3b-instruct-2507-fp16">qwen3:30b-a3b-instruct-2507-fp16 (high quality)</option>
+                            </select>
+                        </label>
                         <button id="startProcessing" class="btn btn-success">Start Processing</button>
                         <button id="stopProcessing" class="btn btn-danger" disabled>Stop Processing</button>
                         <button id="resetFailed" class="btn btn-warning">Reset Failed</button>

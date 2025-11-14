@@ -277,6 +277,8 @@ class Neo4jClient:
                 r.evidence = $evidence,
                 r.properties = $properties,
                 r.source_document = $source_document,
+                r.evidence_line_start = $evidence_line_start,
+                r.evidence_line_end = $evidence_line_end,
                 r.timestamp = $timestamp
             RETURN elementId(r) as rel_id
             """
@@ -292,6 +294,8 @@ class Neo4jClient:
                 evidence=relationship.evidence,
                 properties=properties_json,
                 source_document=relationship.source_document,
+                evidence_line_start=relationship.evidence_line_start,
+                evidence_line_end=relationship.evidence_line_end,
                 timestamp=relationship.timestamp
             )
             
@@ -311,6 +315,8 @@ class Neo4jClient:
                 RETURN source.name as source, target.name as target, 
                        type(r) as type, r.confidence as confidence, 
                        r.evidence as evidence, r.source_document as source_document,
+                       r.evidence_line_start as evidence_line_start,
+                       r.evidence_line_end as evidence_line_end,
                        r.properties as properties
                 """
             elif entity_name:
@@ -321,6 +327,8 @@ class Neo4jClient:
                 RETURN source.name as source, target.name as target,
                        type(r) as type, r.confidence as confidence, 
                        r.evidence as evidence, r.source_document as source_document,
+                       r.evidence_line_start as evidence_line_start,
+                       r.evidence_line_end as evidence_line_end,
                        r.properties as properties
                 """
             elif relationship_type:
@@ -329,6 +337,8 @@ class Neo4jClient:
                 RETURN source.name as source, target.name as target,
                        type(r) as type, r.confidence as confidence, 
                        r.evidence as evidence, r.source_document as source_document,
+                       r.evidence_line_start as evidence_line_start,
+                       r.evidence_line_end as evidence_line_end,
                        r.properties as properties
                 """
             else:
@@ -338,6 +348,8 @@ class Neo4jClient:
                 RETURN source.name as source, target.name as target,
                        type(r) as type, r.confidence as confidence, 
                        r.evidence as evidence, r.source_document as source_document,
+                       r.evidence_line_start as evidence_line_start,
+                       r.evidence_line_end as evidence_line_end,
                        r.properties as properties
                 LIMIT 1000
                 """
@@ -365,6 +377,8 @@ class Neo4jClient:
                     'confidence': record.get('confidence', 0.5),
                     'evidence': record.get('evidence', ''),
                     'source_document': record.get('source_document', ''),
+                    'evidence_line_start': record.get('evidence_line_start', 0),
+                    'evidence_line_end': record.get('evidence_line_end', 0),
                     'properties': properties
                 }
                 relationships.append(rel_data)

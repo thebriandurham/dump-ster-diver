@@ -71,20 +71,30 @@ class EntityExtractor:
             if metadata.get('date'):
                 context += f"Date: {metadata['date']}\n"
         
-        prompt = f"""[
-{{"name":"John Smith","type":"PERSON","confidence":0.95,"properties":{{"role":"CEO"}}}},
-{{"name":"ACME Corp","type":"ORGANIZATION","confidence":0.98,"properties":{{"type":"company"}}}}
+        prompt = f"""Extract named entities from the document text below.
+
+OUTPUT FORMAT (JSON array only):
+[
+{{"name":"<entity_name>","type":"<ENTITY_TYPE>","confidence":<0.0-1.0>,"properties":{{"key":"value"}}}}
 ]
+
+IMPORTANT: The format example above is NOT an entity to extract. Only extract entities that actually appear in the document text.
+
+Entity Types: PERSON, ORGANIZATION, EVENT, LOCATION
+
+Instructions:
+- Only extract entities explicitly mentioned in the text
+- Add properties when context is available (role, title, type, etc)
+- confidence should reflect how certain you are (0.0-1.0)
+- Output ONLY the JSON array starting with [
+- If no entities found, output: []
 
 {context}
 
-Extract entities from: {text}
+Document text to analyze:
+{text}
 
-Types: PERSON, ORGANIZATION, EVENT, LOCATION
-
-Add properties when context available (role, title, type, etc).
-
-Output ONLY the JSON array starting with [. No text before or after. If none: []"""
+Output JSON array:"""
 
         try:
             logger.info(f"Calling LLM for entity extraction (model: {self.text_model})...")
@@ -97,9 +107,9 @@ Output ONLY the JSON array starting with [. No text before or after. If none: []
                 model=self.text_model,
                 prompt=prompt,
                 options={
-                    'temperature': 0.3,
+                    'temperature': 0.1,  # Very low for predictable JSON output
                     'top_p': 0.9,
-                    'num_predict': 512,  # Reduced from 2048 - was causing hangs
+                    'num_predict': 2048,  # Enough for many entities with properties
                 }
             )
             
@@ -133,10 +143,34 @@ Output ONLY the JSON array starting with [. No text before or after. If none: []
             return self._fallback_extraction(text)
     
     def _parse_llm_response(self, response_text: str) -> List[Dict[str, Any]]:
-        """Parse LLM JSON response"""
+        """Parse LLM JSON response with robust error handling"""
+        # Strip common preambles and markdown code blocks
+        cleaned = response_text.strip()
+        
+        # Remove markdown code blocks
+        if cleaned.startswith('```'):
+            lines = cleaned.split('\n')
+            # Remove first line (```json or similar)
+            if lines[0].startswith('```'):
+                lines = lines[1:]
+            # Remove last line if it's ```
+            if lines and lines[-1].strip() == '```':
+                lines = lines[:-1]
+            cleaned = '\n'.join(lines).strip()
+        
+        # Try to find the actual JSON content
+        # Look for array start
+        array_start = cleaned.find('[')
+        if array_start > 0:
+            # There's text before the array, remove it
+            preamble = cleaned[:array_start].strip()
+            if preamble:
+                logger.debug(f"Removed preamble: {preamble[:100]}")
+            cleaned = cleaned[array_start:]
+        
         try:
             # Try direct JSON parse
-            parsed = json.loads(response_text)
+            parsed = json.loads(cleaned)
             
             # Prefer direct array (what we asked for)
             if isinstance(parsed, list):
@@ -148,7 +182,7 @@ Output ONLY the JSON array starting with [. No text before or after. If none: []
                 logger.warning(f"LLM returned wrapped format instead of array. Keys: {list(parsed.keys())}")
                 
                 # Try common wrapper keys
-                for key in ['entities', 'json', 'user_output', 'response', 'result']:
+                for key in ['entities', 'json', 'user_output', 'response', 'result', 'data']:
                     if key in parsed:
                         inner_data = parsed[key]
                         if isinstance(inner_data, str):
@@ -166,18 +200,50 @@ Output ONLY the JSON array starting with [. No text before or after. If none: []
                 return []
         
         except json.JSONDecodeError as e:
-            logger.warning(f"JSON parse error: {e}. Attempting regex extraction...")
+            logger.warning(f"JSON parse error: {e}. Attempting advanced extraction...")
             
-            # Last resort: extract JSON array using regex
-            json_match = re.search(r'\[.*\]', response_text, re.DOTALL)
-            if json_match:
-                try:
-                    result = json.loads(json_match.group(0))
-                    logger.info("Successfully extracted array using regex")
-                    return result
-                except:
-                    logger.error("Regex extraction failed")
+            # Strategy 1: Find balanced brackets
+            try:
+                array_start = response_text.find('[')
+                if array_start >= 0:
+                    # Find matching closing bracket
+                    bracket_count = 0
+                    for i in range(array_start, len(response_text)):
+                        if response_text[i] == '[':
+                            bracket_count += 1
+                        elif response_text[i] == ']':
+                            bracket_count -= 1
+                            if bracket_count == 0:
+                                # Found matching bracket
+                                json_str = response_text[array_start:i+1]
+                                result = json.loads(json_str)
+                                logger.info("Successfully extracted array using bracket matching")
+                                return result
+            except Exception as bracket_error:
+                logger.debug(f"Bracket matching failed: {bracket_error}")
             
+            # Strategy 2: Try to extract just until first major error
+            try:
+                # Look for incomplete JSON and try to fix common issues
+                array_start = response_text.find('[')
+                if array_start >= 0:
+                    # Get text from [ onwards
+                    json_candidate = response_text[array_start:]
+                    
+                    # Try to find the last valid closing bracket
+                    for end_pos in range(len(json_candidate)-1, 0, -1):
+                        if json_candidate[end_pos] == ']':
+                            try:
+                                test_json = json_candidate[:end_pos+1]
+                                result = json.loads(test_json)
+                                logger.info("Successfully recovered partial JSON array")
+                                return result
+                            except:
+                                continue
+            except Exception as partial_error:
+                logger.debug(f"Partial JSON recovery failed: {partial_error}")
+            
+            logger.error("All JSON extraction strategies failed")
             return []
     
     def _validate_entities(self, entities: List[Dict[str, Any]]) -> List[Dict[str, Any]]:

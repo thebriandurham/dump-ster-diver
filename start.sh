@@ -24,10 +24,11 @@ fi
 
 # Check if required models are installed
 echo "Checking Ollama models..."
-if curl -s http://localhost:11434/api/tags 2>/dev/null | grep -q "llama3.2:3b"; then
-    echo "✅ Text model (llama3.2:3b) found"
+if curl -s http://localhost:11434/api/tags 2>/dev/null | grep -q "qwen3:4b-instruct"; then
+    echo "✅ Text model (qwen3:4b-instruct) found"
 else
-    echo "⚠️  Text model not found. Install with: ollama pull llama3.2:3b"
+    echo "⚠️  Text model not found. Install with: ollama pull qwen3:4b-instruct"
+    echo "   (Or use: llama3.2:3b or qwen3:8b)"
 fi
 
 if curl -s http://localhost:11434/api/tags 2>/dev/null | grep -q "qwen3-vl:8b"; then

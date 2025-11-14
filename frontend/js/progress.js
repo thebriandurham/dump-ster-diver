@@ -7,15 +7,20 @@ function initializeProgressView() {
     const resetFailedButton = document.getElementById('resetFailed');
     const resetAllButton = document.getElementById('resetAll');
     const clearDatabaseButton = document.getElementById('clearDatabase');
+    const modelSelector = document.getElementById('modelSelector');
     
     startButton.addEventListener('click', startProcessing);
     stopButton.addEventListener('click', stopProcessing);
     resetFailedButton.addEventListener('click', resetFailedFiles);
     resetAllButton.addEventListener('click', resetAllState);
     clearDatabaseButton.addEventListener('click', clearDatabase);
+    modelSelector.addEventListener('change', changeModel);
     
     // Initial status check
     updateProcessingStatus();
+    
+    // Load current model
+    loadCurrentModel();
 }
 
 async function startProcessing() {
@@ -259,6 +264,52 @@ function addLogEntry(message) {
     // Keep only last 50 entries
     while (logContainer.children.length > 50) {
         logContainer.removeChild(logContainer.lastChild);
+    }
+}
+
+async function loadCurrentModel() {
+    try {
+        const response = await fetch(`${window.app.API_BASE_URL}/config/model`);
+        const data = await response.json();
+        
+        if (response.ok) {
+            const modelSelector = document.getElementById('modelSelector');
+            modelSelector.value = data.current_model;
+            console.log(`Current model: ${data.current_model}`);
+        }
+    } catch (error) {
+        console.error('Error loading current model:', error);
+    }
+}
+
+async function changeModel() {
+    const modelSelector = document.getElementById('modelSelector');
+    const newModel = modelSelector.value;
+    
+    try {
+        const response = await fetch(`${window.app.API_BASE_URL}/config/model`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({ model: newModel })
+        });
+        
+        const data = await response.json();
+        
+        if (response.ok) {
+            addLogEntry(`✓ Model changed to ${newModel}`);
+            console.log(data.message);
+        } else {
+            alert(`Error changing model: ${data.error}`);
+            // Reload the current model to reset the selector
+            loadCurrentModel();
+        }
+    } catch (error) {
+        console.error('Error changing model:', error);
+        alert('Error changing model');
+        // Reload the current model to reset the selector
+        loadCurrentModel();
     }
 }
 
