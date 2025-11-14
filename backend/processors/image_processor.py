@@ -1,0 +1,230 @@
+import base64
+from pathlib import Path
+from typing import Dict, Any, Optional
+import logging
+from PIL import Image
+import ollama
+
+logger = logging.getLogger(__name__)
+
+
+class ImageProcessor:
+    """Processes image files using Ollama vision models for OCR and description"""
+    
+    def __init__(self, ollama_host: str, vision_model: str):
+        """Initialize image processor"""
+        self.ollama_host = ollama_host
+        self.vision_model = vision_model
+        self.supported_extensions = ['.jpg', '.jpeg', '.png', '.gif', '.bmp', '.tiff', '.webp']
+        
+        # Configure Ollama client
+        self.client = ollama.Client(host=ollama_host, timeout=120.0)  # 2 minute timeout for vision
+    
+    def can_process(self, file_path: Path) -> bool:
+        """Check if file can be processed by this processor"""
+        return file_path.suffix.lower() in self.supported_extensions
+    
+    def process_file(self, file_path: Path) -> Dict[str, Any]:
+        """Process an image file to extract text and description"""
+        try:
+            # Validate and potentially resize image
+            image_data = self._prepare_image(file_path)
+            
+            # Get OCR transcription
+            transcription = self._transcribe_image(file_path, image_data)
+            
+            # Get document description
+            description = self._describe_image(file_path, image_data)
+            
+            # Extract image metadata
+            metadata = self._extract_image_metadata(file_path)
+            
+            result = {
+                'content': transcription,
+                'type': 'image',
+                'metadata': {
+                    **metadata,
+                    'description': description,
+                    'has_text': len(transcription.strip()) > 0
+                }
+            }
+            
+            logger.info(f"Processed image: {file_path.name} ({len(transcription)} chars transcribed)")
+            return result
+        
+        except Exception as e:
+            logger.error(f"Error processing image {file_path}: {e}")
+            raise
+    
+    def _prepare_image(self, file_path: Path) -> bytes:
+        """Prepare image for processing (validate, optionally resize)"""
+        try:
+            with Image.open(file_path) as img:
+                # Check if image is too large (resize if needed)
+                max_dimension = 2048
+                if max(img.size) > max_dimension:
+                    logger.info(f"Resizing large image: {file_path.name}")
+                    img.thumbnail((max_dimension, max_dimension), Image.Resampling.LANCZOS)
+                    
+                    # Save to bytes
+                    from io import BytesIO
+                    buffer = BytesIO()
+                    img.save(buffer, format=img.format or 'PNG')
+                    return buffer.getvalue()
+                else:
+                    # Read original file
+                    with open(file_path, 'rb') as f:
+                        return f.read()
+        
+        except Exception as e:
+            logger.error(f"Error preparing image {file_path}: {e}")
+            raise
+    
+    def _transcribe_image(self, file_path: Path, image_data: bytes) -> str:
+        """Use Ollama vision model to transcribe text from image (OCR)"""
+        try:
+            prompt = """Please transcribe all visible text from this image.
+If this appears to be a scanned document, extract all text exactly as it appears.
+Include any headers, dates, names, addresses, or other important information.
+If there is no readable text, respond with '[No text detected]'.
+Provide only the transcribed text without any commentary."""
+            
+            response = self.client.generate(
+                model=self.vision_model,
+                prompt=prompt,
+                images=[image_data],
+                options={
+                    'temperature': 0.1,  # Low temperature for accuracy
+                }
+            )
+            
+            transcription = response['response'].strip()
+            
+            # Clean up the transcription
+            if '[No text detected]' in transcription.lower() or 'no text' in transcription.lower():
+                return ""
+            
+            return transcription
+        
+        except Exception as e:
+            logger.error(f"Error transcribing image {file_path}: {e}")
+            # Return empty string on error rather than failing completely
+            return f"[Transcription failed: {str(e)}]"
+    
+    def _describe_image(self, file_path: Path, image_data: bytes) -> str:
+        """Use Ollama vision model to describe the image content"""
+        try:
+            prompt = """Analyze this image and provide a concise description.
+Focus on:
+1. Type of document (letter, memo, form, photo, etc.)
+2. Key visual elements (logos, signatures, stamps, etc.)
+3. Overall layout and structure
+4. Any notable features or markings
+Keep the description factual and under 200 words."""
+            
+            response = self.client.generate(
+                model=self.vision_model,
+                prompt=prompt,
+                images=[image_data],
+                options={
+                    'temperature': 0.3,
+                }
+            )
+            
+            description = response['response'].strip()
+            return description
+        
+        except Exception as e:
+            logger.error(f"Error describing image {file_path}: {e}")
+            return f"[Description failed: {str(e)}]"
+    
+    def _extract_image_metadata(self, file_path: Path) -> Dict[str, Any]:
+        """Extract technical metadata from image"""
+        try:
+            with Image.open(file_path) as img:
+                metadata = {
+                    'format': img.format,
+                    'mode': img.mode,
+                    'width': img.width,
+                    'height': img.height,
+                    'size_pixels': img.width * img.height,
+                }
+                
+                # Extract EXIF data if available
+                exif_data = {}
+                if hasattr(img, '_getexif') and img._getexif():
+                    from PIL.ExifTags import TAGS
+                    exif = img._getexif()
+                    for tag_id, value in exif.items():
+                        tag = TAGS.get(tag_id, tag_id)
+                        exif_data[tag] = str(value)
+                
+                if exif_data:
+                    metadata['exif'] = exif_data
+                
+                return metadata
+        
+        except Exception as e:
+            logger.warning(f"Could not extract image metadata from {file_path}: {e}")
+            return {}
+    
+    def batch_process_images(self, file_paths: list[Path]) -> Dict[Path, Dict[str, Any]]:
+        """Process multiple images (currently sequential, could be parallelized)"""
+        results = {}
+        for file_path in file_paths:
+            try:
+                results[file_path] = self.process_file(file_path)
+            except Exception as e:
+                logger.error(f"Failed to process {file_path}: {e}")
+                results[file_path] = {
+                    'error': str(e),
+                    'content': '',
+                    'type': 'image',
+                    'metadata': {}
+                }
+        return results
+
+
+class PDFProcessor:
+    """Processes PDF files by converting to images and using OCR"""
+    
+    def __init__(self, ollama_host: str, vision_model: str):
+        """Initialize PDF processor"""
+        self.ollama_host = ollama_host
+        self.vision_model = vision_model
+        self.image_processor = ImageProcessor(ollama_host, vision_model)
+        self.supported_extensions = ['.pdf']
+    
+    def can_process(self, file_path: Path) -> bool:
+        """Check if file can be processed by this processor"""
+        return file_path.suffix.lower() in self.supported_extensions
+    
+    def process_file(self, file_path: Path) -> Dict[str, Any]:
+        """Process a PDF file by converting pages to images and OCR"""
+        try:
+            # Note: PDF processing requires pdf2image which needs poppler
+            # For now, we'll keep this as a placeholder
+            # In production, you'd want to install pdf2image and poppler-utils
+            
+            logger.warning(f"PDF processing not fully implemented yet: {file_path.name}")
+            
+            return {
+                'content': '[PDF processing requires pdf2image library]',
+                'type': 'pdf',
+                'metadata': {
+                    'note': 'PDF processing not implemented in this version'
+                }
+            }
+        
+        except Exception as e:
+            logger.error(f"Error processing PDF {file_path}: {e}")
+            raise
+    
+    def _convert_pdf_to_images(self, file_path: Path) -> list:
+        """Convert PDF pages to images"""
+        # Placeholder - would use pdf2image here
+        # from pdf2image import convert_from_path
+        # images = convert_from_path(file_path)
+        # return images
+        pass
+

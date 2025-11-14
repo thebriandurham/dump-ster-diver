@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Knowledge Graph Forensics System</title>
+    <link rel="stylesheet" href="css/style.css">
+    
+    <!-- External libraries -->
+    <script src="https://unpkg.com/vis-network@9.1.6/dist/vis-network.min.js"></script>
+    <link href="https://unpkg.com/vis-network@9.1.6/dist/dist/vis-network.min.css" rel="stylesheet">
+    <script src="https://d3js.org/d3.v7.min.js"></script>
+</head>
+<body>
+    <div class="container">
+        <!-- Header -->
+        <header class="header">
+            <h1>📊 Knowledge Graph Forensics System</h1>
+            <div class="header-stats" id="headerStats">
+                <span class="stat">
+                    <span class="stat-label">Documents:</span>
+                    <span class="stat-value" id="docCount">0</span>
+                </span>
+                <span class="stat">
+                    <span class="stat-label">Entities:</span>
+                    <span class="stat-value" id="entityCount">0</span>
+                </span>
+                <span class="stat">
+                    <span class="stat-label">Relationships:</span>
+                    <span class="stat-value" id="relCount">0</span>
+                </span>
+            </div>
+        </header>
+
+        <!-- Navigation -->
+        <nav class="nav-tabs">
+            <button class="nav-tab active" data-view="graph">Graph View</button>
+            <button class="nav-tab" data-view="timeline">Timeline</button>
+            <button class="nav-tab" data-view="search">Search</button>
+            <button class="nav-tab" data-view="progress">Processing</button>
+            <button class="nav-tab" data-view="annotation">Annotation</button>
+        </nav>
+
+        <!-- Main Content Area -->
+        <main class="main-content">
+            
+            <!-- Graph View -->
+            <section id="graphView" class="view active">
+                <div class="view-header">
+                    <h2>Network Graph Visualization</h2>
+                    <div class="controls">
+                        <label>
+                            Confidence Threshold:
+                            <input type="range" id="confidenceSlider" min="0" max="100" value="50" step="5">
+                            <span id="confidenceValue">0.5</span>
+                        </label>
+                        <label>
+                            Entity Type:
+                            <select id="entityTypeFilter">
+                                <option value="">All Types</option>
+                                <option value="Person">Person</option>
+                                <option value="Organization">Organization</option>
+                                <option value="Event">Event</option>
+                                <option value="Location">Location</option>
+                            </select>
+                        </label>
+                        <button id="refreshGraph" class="btn btn-primary">Refresh Graph</button>
+                    </div>
+                </div>
+                <div id="graphContainer" class="graph-container"></div>
+                <div id="nodeDetails" class="node-details hidden">
+                    <h3>Entity Details</h3>
+                    <div id="nodeDetailsContent"></div>
+                    <button id="closeDetails" class="btn btn-secondary">Close</button>
+                </div>
+            </section>
+
+            <!-- Timeline View -->
+            <section id="timelineView" class="view">
+                <div class="view-header">
+                    <h2>Timeline View</h2>
+                    <div class="controls">
+                        <label>
+                            Start Date:
+                            <input type="date" id="timelineStart">
+                        </label>
+                        <label>
+                            End Date:
+                            <input type="date" id="timelineEnd">
+                        </label>
+                        <button id="refreshTimeline" class="btn btn-primary">Refresh Timeline</button>
+                    </div>
+                </div>
+                <div id="timelineContainer" class="timeline-container"></div>
+            </section>
+
+            <!-- Search View -->
+            <section id="searchView" class="view">
+                <div class="view-header">
+                    <h2>Search</h2>
+                    <div class="search-box">
+                        <input type="text" id="searchInput" placeholder="Search entities and documents...">
+                        <button id="searchButton" class="btn btn-primary">Search</button>
+                    </div>
+                    <div class="search-filters">
+                        <label>
+                            <input type="checkbox" class="type-filter" value="Person" checked> Person
+                        </label>
+                        <label>
+                            <input type="checkbox" class="type-filter" value="Organization" checked> Organization
+                        </label>
+                        <label>
+                            <input type="checkbox" class="type-filter" value="Event" checked> Event
+                        </label>
+                        <label>
+                            <input type="checkbox" class="type-filter" value="Location" checked> Location
+                        </label>
+                    </div>
+                </div>
+                <div id="searchResults" class="search-results">
+                    <div class="results-section">
+                        <h3>Entities</h3>
+                        <div id="entityResults" class="results-list"></div>
+                    </div>
+                    <div class="results-section">
+                        <h3>Documents</h3>
+                        <div id="documentResults" class="results-list"></div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Progress View -->
+            <section id="progressView" class="view">
+                <div class="view-header">
+                    <h2>Document Processing</h2>
+                    <div class="controls">
+                        <button id="startProcessing" class="btn btn-success">Start Processing</button>
+                        <button id="stopProcessing" class="btn btn-danger" disabled>Stop Processing</button>
+                        <button id="resetFailed" class="btn btn-warning">Reset Failed</button>
+                        <button id="resetAll" class="btn btn-warning">Reset All</button>
+                        <button id="clearDatabase" class="btn btn-danger">Clear Database</button>
+                    </div>
+                </div>
+                <div class="progress-container">
+                    <div class="progress-stats">
+                        <div class="stat-box">
+                            <div class="stat-label">Status</div>
+                            <div class="stat-value" id="processStatus">Idle</div>
+                        </div>
+                        <div class="stat-box">
+                            <div class="stat-label">Current File</div>
+                            <div class="stat-value" id="currentFile">-</div>
+                        </div>
+                        <div class="stat-box">
+                            <div class="stat-label">Progress</div>
+                            <div class="stat-value" id="processProgress">0%</div>
+                        </div>
+                        <div class="stat-box">
+                            <div class="stat-label">Completed</div>
+                            <div class="stat-value" id="completedCount">0</div>
+                        </div>
+                        <div class="stat-box">
+                            <div class="stat-label">Failed</div>
+                            <div class="stat-value" id="failedCount">0</div>
+                        </div>
+                        <div class="stat-box">
+                            <div class="stat-label">ETA</div>
+                            <div class="stat-value" id="etaTime">-</div>
+                        </div>
+                    </div>
+                    <div class="progress-bar-container">
+                        <div id="progressBar" class="progress-bar"></div>
+                    </div>
+                    <div class="processing-log">
+                        <h3>Recent Activity</h3>
+                        <div id="processingLog" class="log-content"></div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Annotation View -->
+            <section id="annotationView" class="view">
+                <div class="view-header">
+                    <h2>Manual Annotation</h2>
+                    <p>Edit entities, merge duplicates, and manage the knowledge graph.</p>
+                </div>
+                <div class="annotation-container">
+                    <div class="entity-list-panel">
+                        <h3>Entities</h3>
+                        <div class="controls">
+                            <select id="annotationTypeFilter">
+                                <option value="">All Types</option>
+                                <option value="Person">Person</option>
+                                <option value="Organization">Organization</option>
+                                <option value="Event">Event</option>
+                                <option value="Location">Location</option>
+                            </select>
+                            <button id="loadEntities" class="btn btn-primary">Load Entities</button>
+                        </div>
+                        <div id="entityList" class="entity-list"></div>
+                    </div>
+                    <div class="annotation-panel">
+                        <h3>Entity Editor</h3>
+                        <div id="entityEditor" class="entity-editor">
+                            <p>Select an entity from the list to edit.</p>
+                        </div>
+                    </div>
+                    <div class="merge-panel">
+                        <h3>Merge Entities</h3>
+                        <div class="merge-form">
+                            <label>
+                                Source Entity:
+                                <input type="text" id="mergeSource" placeholder="Entity name to merge from">
+                            </label>
+                            <label>
+                                Target Entity:
+                                <input type="text" id="mergeTarget" placeholder="Entity name to merge into">
+                            </label>
+                            <label>
+                                Entity Type:
+                                <select id="mergeType">
+                                    <option value="Person">Person</option>
+                                    <option value="Organization">Organization</option>
+                                    <option value="Event">Event</option>
+                                    <option value="Location">Location</option>
+                                </select>
+                            </label>
+                            <button id="mergeButton" class="btn btn-warning">Merge Entities</button>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+        </main>
+    </div>
+
+    <!-- Scripts -->
+    <script src="js/app.js"></script>
+    <script src="js/graph-view.js"></script>
+    <script src="js/timeline-view.js"></script>
+    <script src="js/search.js"></script>
+    <script src="js/progress.js"></script>
+    <script src="js/annotation.js"></script>
+</body>
+</html>
+
