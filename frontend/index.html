@@ -50,6 +50,8 @@
             <button class="nav-tab active" data-view="graph">Graph View</button>
             <button class="nav-tab" data-view="timeline">Timeline</button>
             <button class="nav-tab" data-view="search">Search</button>
+            <button class="nav-tab" data-view="library">Library</button>
+            <button class="nav-tab" data-view="simple">Simple Process</button>
             <button class="nav-tab" data-view="progress">Processing</button>
             <button class="nav-tab" data-view="annotation">Annotation</button>
         </nav>
@@ -200,6 +202,94 @@
                 </div>
             </section>
 
+            <!-- Library View -->
+            <section id="libraryView" class="view">
+                <div class="view-header">
+                    <h2>Document Library</h2>
+                    <p>Browse documents with summaries and filter by type and tags.</p>
+                </div>
+                <div class="library-container">
+                    <aside class="tag-sidebar">
+                        <h3>Document Type</h3>
+                        <div class="document-type-filter-list" id="documentTypeFilterList">
+                            <div class="spinner"></div>
+                        </div>
+                        <h3 style="margin-top: 20px;">Filter by Tags</h3>
+                        <div class="tag-filter-list" id="tagFilterList">
+                            <div class="spinner"></div>
+                        </div>
+                    </aside>
+                    <div class="document-list-panel">
+                        <div class="library-controls">
+                            <button id="refreshLibrary" class="btn btn-primary">Refresh</button>
+                            <span class="document-count" id="libraryDocCount">0 documents</span>
+                        </div>
+                        <div id="libraryDocumentList" class="library-document-list">
+                            <div class="spinner"></div>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Simple Processing View -->
+            <section id="simpleView" class="view">
+                <div class="view-header">
+                    <h2>Simple Processing</h2>
+                    <p>Quick document processing: generates summaries and tags without full entity extraction.</p>
+                    <div class="controls">
+                        <label style="margin-right: 15px;">
+                            LLM Model:
+                            <select id="simpleModelSelector" class="model-selector">
+                                <option value="llama3.2:3b">llama3.2:3b (fast)</option>
+                                <option value="qwen3:4b-instruct" selected>qwen3:4b-instruct (balanced)</option>
+                                <option value="qwen3:8b">qwen3:8b (quality)</option>
+                                <option value="qwen3:30b-a3b-instruct-2507-fp16">qwen3:30b-a3b-instruct-2507-fp16 (high quality)</option>
+                            </select>
+                        </label>
+                        <button id="startSimpleProcessing" class="btn btn-success">Start Simple Processing</button>
+                        <button id="stopSimpleProcessing" class="btn btn-danger" disabled>Stop Processing</button>
+                        <button id="simpleResetFailed" class="btn btn-warning">Reset Failed</button>
+                        <button id="simpleResetAll" class="btn btn-warning">Reset All</button>
+                        <button id="simpleClearDatabase" class="btn btn-danger">Clear Database</button>
+                    </div>
+                </div>
+                <div class="progress-container">
+                    <div class="progress-stats">
+                        <div class="stat-box">
+                            <div class="stat-label">Status</div>
+                            <div class="stat-value" id="simpleProcessStatus">Idle</div>
+                        </div>
+                        <div class="stat-box">
+                            <div class="stat-label">Current File</div>
+                            <div class="stat-value" id="simpleCurrentFile">-</div>
+                        </div>
+                        <div class="stat-box">
+                            <div class="stat-label">Progress</div>
+                            <div class="stat-value" id="simpleProcessProgress">0%</div>
+                        </div>
+                        <div class="stat-box">
+                            <div class="stat-label">Completed</div>
+                            <div class="stat-value" id="simpleCompletedCount">0</div>
+                        </div>
+                        <div class="stat-box">
+                            <div class="stat-label">Failed</div>
+                            <div class="stat-value" id="simpleFailedCount">0</div>
+                        </div>
+                        <div class="stat-box">
+                            <div class="stat-label">ETA</div>
+                            <div class="stat-value" id="simpleEtaTime">-</div>
+                        </div>
+                    </div>
+                    <div class="progress-bar-container">
+                        <div id="simpleProgressBar" class="progress-bar"></div>
+                    </div>
+                    <div class="processing-log">
+                        <h3>Recent Activity</h3>
+                        <div id="simpleProcessingLog" class="log-content"></div>
+                    </div>
+                </div>
+            </section>
+
             <!-- Annotation View -->
             <section id="annotationView" class="view">
                 <div class="view-header">
@@ -254,6 +344,19 @@
             </section>
 
         </main>
+        
+        <!-- Document Detail Modal -->
+        <div id="documentModal" class="modal hidden">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h2 id="modalDocumentTitle">Document Details</h2>
+                    <button id="closeModal" class="btn btn-secondary">✕</button>
+                </div>
+                <div class="modal-body" id="modalDocumentBody">
+                    <div class="spinner"></div>
+                </div>
+            </div>
+        </div>
     </div>
 
     <!-- Scripts -->
@@ -261,6 +364,8 @@
     <script src="js/graph-view.js"></script>
     <script src="js/timeline-view.js"></script>
     <script src="js/search.js"></script>
+    <script src="js/library.js"></script>
+    <script src="js/simple-processing.js"></script>
     <script src="js/progress.js"></script>
     <script src="js/annotation.js"></script>
 </body>

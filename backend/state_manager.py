@@ -94,7 +94,7 @@ class StateManager:
                 self.state['processed_files'][file_path]['status'] == 'completed')
     
     def should_reprocess_file(self, file_path: Path) -> bool:
-        """Check if a file should be reprocessed (hash changed or previously failed)"""
+        """Check if a file should be reprocessed (hash changed, previously failed, or stuck in processing)"""
         file_path_str = str(file_path)
         
         if file_path_str not in self.state['processed_files']:
@@ -104,6 +104,11 @@ class StateManager:
         
         # Reprocess if previously failed
         if file_info['status'] == 'failed':
+            return True
+        
+        # Reprocess if stuck in 'processing' state (interrupted processing)
+        if file_info['status'] == 'processing':
+            logger.info(f"File stuck in processing state, will reprocess: {file_path.name}")
             return True
         
         # Reprocess if hash changed (file was modified)
@@ -195,8 +200,10 @@ class StateManager:
         # Calculate average processing time
         if stats['completed'] > 0:
             stats['avg_duration'] = stats['total_duration'] / stats['completed']
+            stats['average_time'] = stats['avg_duration']  # Alias for frontend compatibility
         else:
             stats['avg_duration'] = 0
+            stats['average_time'] = 0
         
         # Calculate ETA
         if stats['completed'] > 0 and stats['total_files'] > 0:

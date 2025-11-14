@@ -26,6 +26,8 @@ document.addEventListener('DOMContentLoaded', () => {
     initializeGraphView();
     initializeTimelineView();
     initializeSearchView();
+    initializeLibraryView();
+    initializeSimpleProcessingView();
     initializeProgressView();
     initializeAnnotationView();
 });
@@ -66,6 +68,16 @@ function switchView(viewName) {
             refreshGraph();
         } else if (viewName === 'timeline') {
             refreshTimeline();
+        } else if (viewName === 'simple') {
+            // Check status immediately when switching to simple view
+            if (window.simpleProcessing && window.simpleProcessing.checkSimpleProcessingStatus) {
+                window.simpleProcessing.checkSimpleProcessingStatus();
+            }
+        } else if (viewName === 'library') {
+            // Refresh library when switching to it
+            if (window.library && window.library.loadLibrary) {
+                window.library.loadLibrary();
+            }
         }
     }
 }

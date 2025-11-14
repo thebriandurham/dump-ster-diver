@@ -12,6 +12,7 @@ from state_manager import StateManager
 from processors.text_processor import TextProcessor
 from processors.image_processor import ImageProcessor, PDFProcessor
 from processors.document_summarizer import DocumentSummarizer
+from processors.simple_processor import SimpleProcessor
 from extractors.entity_extractor import EntityExtractor
 from extractors.relationship_extractor import RelationshipExtractor
 from deduplication.entity_matcher import EntityMatcher
@@ -45,6 +46,7 @@ try:
     image_processor = ImageProcessor(Config.OLLAMA_HOST, Config.VISION_MODEL)
     pdf_processor = PDFProcessor(Config.OLLAMA_HOST, Config.VISION_MODEL)
     document_summarizer = DocumentSummarizer(Config.OLLAMA_HOST, Config.TEXT_MODEL)
+    simple_processor = SimpleProcessor(Config.OLLAMA_HOST, Config.TEXT_MODEL)
     entity_extractor = EntityExtractor(Config.OLLAMA_HOST, Config.TEXT_MODEL)
     relationship_extractor = RelationshipExtractor(Config.OLLAMA_HOST, Config.TEXT_MODEL)
     entity_matcher = EntityMatcher(Config.OLLAMA_HOST, Config.TEXT_MODEL)
@@ -508,6 +510,8 @@ def view_document(file_path):
         from pathlib import Path
         import os
         
+        logger.info(f"Request to view document: {file_path}")
+        
         # Handle both absolute paths and relative paths
         # If path starts with 'data/', treat it as absolute from root
         if file_path.startswith('data/'):
@@ -522,6 +526,9 @@ def view_document(file_path):
         safe_path = safe_path.resolve()
         data_dir = Path(Config.DATA_DIR).resolve()
         
+        logger.info(f"Resolved path: {safe_path}")
+        logger.info(f"DATA_DIR: {data_dir}")
+        
         # Check if the file is within the data directory
         try:
             safe_path.relative_to(data_dir)
@@ -534,16 +541,17 @@ def view_document(file_path):
             return jsonify({'error': f'File not found on disk: {safe_path}'}), 404
         
         # Read the file content
+        logger.info(f"Reading file from: {safe_path}")
         try:
             with open(safe_path, 'r', encoding='utf-8') as f:
                 content = f.read()
         except UnicodeDecodeError:
+            logger.info("UTF-8 failed, trying latin-1 encoding")
             # Try with latin-1 if UTF-8 fails
             with open(safe_path, 'r', encoding='latin-1') as f:
                 content = f.read()
         
-        # Get document metadata from Neo4j
-        document = neo4j_client.get_document(str(file_path))
+        logger.info(f"Successfully read {len(content)} characters")
         
         # Split content into lines for easier highlighting
         lines = content.split('\n')
@@ -554,11 +562,13 @@ def view_document(file_path):
             'content': content,
             'lines': lines,
             'line_count': len(lines),
-            'metadata': document if document else {}
+            'metadata': {}
         })
     
     except Exception as e:
         logger.error(f"Error viewing document: {e}")
+        import traceback
+        logger.error(traceback.format_exc())
         return jsonify({'error': str(e)}), 500
 
 
@@ -722,6 +732,7 @@ def set_model():
         relationship_extractor = RelationshipExtractor(Config.OLLAMA_HOST, current_text_model)
         entity_matcher = EntityMatcher(Config.OLLAMA_HOST, current_text_model)
         document_summarizer = DocumentSummarizer(Config.OLLAMA_HOST, current_text_model)
+        simple_processor = SimpleProcessor(Config.OLLAMA_HOST, current_text_model)
         
         logger.info(f"Successfully switched to model: {new_model}")
         return jsonify({
@@ -730,6 +741,221 @@ def set_model():
         })
     except Exception as e:
         logger.error(f"Error setting model: {e}")
+        return jsonify({'error': str(e)}), 500
+
+
+# ===== Simple Processing Endpoints (Alternate Flow) =====
+
+def process_document_simple(file_path: Path) -> bool:
+    """Process a single document with the simple flow (summary + tags only)"""
+    try:
+        start_time = time.time()
+        file_hash = state_manager.get_file_hash(file_path)
+        
+        # Mark as processing
+        state_manager.mark_file_processing(str(file_path), file_hash)
+        
+        # Determine processor to get content
+        if text_processor.can_process(file_path):
+            processor = text_processor
+        elif image_processor.can_process(file_path):
+            processor = image_processor
+        elif pdf_processor.can_process(file_path):
+            processor = pdf_processor
+        else:
+            state_manager.mark_file_skipped(str(file_path), "Unsupported file type")
+            return False
+        
+        # Process file to get content
+        logger.info(f"Simple processing: {file_path.name}")
+        add_activity(f"Simple processing {file_path.name}")
+        processed_data = processor.process_file(file_path)
+        
+        content = processed_data['content']
+        metadata = processed_data.get('metadata', {})
+        
+        # Generate summary, tags, and document type classification
+        result = simple_processor.generate_summary_and_tags(content, metadata)
+        
+        # Save to database with LLM-determined document type
+        neo4j_client.create_simple_document(
+            file_path=str(file_path),
+            file_name=file_path.name,
+            summary=result['summary'],
+            tags=result['tags'],
+            metadata=metadata,
+            file_size=file_path.stat().st_size,
+            file_hash=file_hash,
+            document_type=result.get('document_type', 'generic-document')
+        )
+        
+        # Update state
+        processing_duration = time.time() - start_time
+        state_manager.mark_file_completed(
+            str(file_path),
+            processing_duration,
+            0  # no entities in simple mode
+        )
+        
+        logger.info(f"Completed simple processing: {file_path.name} ({len(result['tags'])} tags)")
+        add_activity(f"✓ Completed {file_path.name} - {len(result['tags'])} tags", 'success')
+        return True
+    
+    except Exception as e:
+        logger.error(f"Error in simple processing {file_path}: {e}")
+        add_activity(f"✗ Failed {file_path.name}: {str(e)[:100]}", 'error')
+        state_manager.mark_file_failed(str(file_path), str(e))
+        return False
+
+
+def process_all_documents_simple():
+    """Process all documents with the simple flow"""
+    global processing_active
+    
+    try:
+        processing_active = True
+        
+        # Find all files
+        data_dir = Config.DATA_DIR
+        all_files = []
+        
+        for ext in ['.txt', '.eml', '.msg', '.jpg', '.jpeg', '.png', '.gif', '.pdf']:
+            all_files.extend(data_dir.glob(f'**/*{ext}'))
+        
+        logger.info(f"Found {len(all_files)} total files for simple processing")
+        add_activity(f"Found {len(all_files)} total files")
+        
+        # Get unprocessed files
+        files_to_process = state_manager.get_unprocessed_files(all_files)
+        logger.info(f"Need to process {len(files_to_process)} files")
+        add_activity(f"Simple processing {len(files_to_process)} files")
+        
+        if not files_to_process:
+            logger.info("No files to process")
+            processing_active = False
+            return
+        
+        # Start processing session
+        state_manager.start_processing_session(len(files_to_process))
+        
+        # Process each file sequentially
+        for file_path in files_to_process:
+            if not processing_active:
+                logger.info("Processing interrupted")
+                break
+            
+            process_document_simple(file_path)
+        
+        # End processing session
+        state_manager.end_processing_session()
+        
+        logger.info("Simple document processing completed")
+    
+    except Exception as e:
+        logger.error(f"Error in simple processing pipeline: {e}")
+    
+    finally:
+        processing_active = False
+
+
+@app.route('/simple/process/start', methods=['POST'])
+def start_simple_processing():
+    """Start simple document processing (summary + tags only)"""
+    global processing_thread, processing_active
+    
+    if processing_active:
+        return jsonify({'error': 'Processing already active'}), 400
+    
+    try:
+        processing_thread = threading.Thread(target=process_all_documents_simple)
+        processing_thread.start()
+        
+        return jsonify({'message': 'Simple processing started', 'status': 'running'})
+    except Exception as e:
+        logger.error(f"Error starting simple processing: {e}")
+        return jsonify({'error': str(e)}), 500
+
+
+@app.route('/simple/documents', methods=['GET'])
+def get_simple_documents():
+    """Get simple documents with optional tag and document_type filters"""
+    try:
+        tag = request.args.get('tag')
+        document_type = request.args.get('document_type')
+        limit = int(request.args.get('limit', 1000))
+        
+        documents = neo4j_client.get_simple_documents(tag, document_type, limit)
+        
+        return jsonify({
+            'documents': documents,
+            'count': len(documents),
+            'filtered_by_tag': tag,
+            'filtered_by_type': document_type
+        })
+    except Exception as e:
+        logger.error(f"Error getting simple documents: {e}")
+        return jsonify({'error': str(e)}), 500
+
+
+@app.route('/simple/tags', methods=['GET'])
+def get_tags():
+    """Get all tags with document counts"""
+    try:
+        tags = neo4j_client.get_all_tags()
+        
+        return jsonify({
+            'tags': tags,
+            'count': len(tags)
+        })
+    except Exception as e:
+        logger.error(f"Error getting tags: {e}")
+        return jsonify({'error': str(e)}), 500
+
+
+@app.route('/simple/document-types', methods=['GET'])
+def get_document_types():
+    """Get all document types with counts"""
+    try:
+        types = neo4j_client.get_document_types()
+        
+        return jsonify({
+            'document_types': types,
+            'count': len(types)
+        })
+    except Exception as e:
+        logger.error(f"Error getting document types: {e}")
+        return jsonify({'error': str(e)}), 500
+
+
+@app.route('/simple/document/<path:file_path>', methods=['GET'])
+def get_simple_document_detail(file_path):
+    """Get detailed information about a simple document"""
+    try:
+        # Flask's <path> converter removes leading slashes, so add it back if needed
+        if not file_path.startswith('/'):
+            file_path = '/' + file_path
+        
+        logger.info(f"Fetching simple document detail for: {file_path}")
+        document = neo4j_client.get_simple_document_detail(file_path)
+        
+        if document:
+            logger.info(f"Found document: {document.get('file_name', 'unknown')}")
+            return jsonify(document)
+        else:
+            logger.warning(f"Document not found in database: {file_path}")
+            # Also try without the leading slash
+            if file_path.startswith('/'):
+                logger.info(f"Trying without leading slash: {file_path[1:]}")
+                document = neo4j_client.get_simple_document_detail(file_path[1:])
+                if document:
+                    logger.info(f"Found document with alternate path")
+                    return jsonify(document)
+            
+            return jsonify({'error': f'Document not found: {file_path}'}), 404
+    except Exception as e:
+        logger.error(f"Error getting simple document detail for '{file_path}': {e}")
+        import traceback
+        logger.error(traceback.format_exc())
         return jsonify({'error': str(e)}), 500
 
 

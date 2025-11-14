@@ -38,6 +38,7 @@ class Neo4jClient:
                 "CREATE CONSTRAINT IF NOT EXISTS FOR (l:Location) REQUIRE l.name IS UNIQUE",
                 "CREATE CONSTRAINT IF NOT EXISTS FOR (d:Document) REQUIRE d.file_path IS UNIQUE",
                 "CREATE CONSTRAINT IF NOT EXISTS FOR (e:Email) REQUIRE e.message_id IS UNIQUE",
+                "CREATE CONSTRAINT IF NOT EXISTS FOR (t:Tag) REQUIRE t.name IS UNIQUE",
             ]
             
             # Create indexes for performance
@@ -49,6 +50,7 @@ class Neo4jClient:
                 "CREATE INDEX IF NOT EXISTS FOR (d:Document) ON (d.file_name)",
                 "CREATE INDEX IF NOT EXISTS FOR (d:Document) ON (d.file_hash)",
                 "CREATE INDEX IF NOT EXISTS FOR (d:Document) ON (d.processing_timestamp)",
+                "CREATE INDEX IF NOT EXISTS FOR (t:Tag) ON (t.name)",
             ]
             
             for constraint in constraints:
@@ -691,4 +693,206 @@ class Neo4jClient:
                     'relationships': record['relationship_count']
                 }
             return {}
+    
+    # ===== Simple Document Operations (for alternate processing flow) =====
+    
+    def create_simple_document(self, file_path: str, file_name: str, summary: str, 
+                               tags: List[str], metadata: Dict[str, Any] = None,
+                               file_size: int = 0, file_hash: str = None,
+                               document_type: str = 'document') -> str:
+        """
+        Create a simple document node with summary and tags.
+        This is for the alternate processing flow.
+        
+        Args:
+            document_type: Meta classification like 'email', 'text', 'image', 'pdf', 'imessage'
+        """
+        with self.driver.session() as session:
+            query = """
+            MERGE (d:Document {file_path: $file_path})
+            SET d.file_name = $file_name,
+                d.file_size = $file_size,
+                d.file_hash = $file_hash,
+                d.summary = $summary,
+                d.processing_timestamp = $processing_timestamp,
+                d.status = 'completed',
+                d.metadata = $metadata,
+                d.processing_mode = 'simple',
+                d.document_type = $document_type
+            WITH d
+            UNWIND $tags as tag_name
+            MERGE (t:Tag {name: tag_name})
+            MERGE (d)-[:HAS_TAG]->(t)
+            RETURN elementId(d) as doc_id
+            """
+            
+            result = session.run(query,
+                file_path=file_path,
+                file_name=file_name,
+                file_size=file_size,
+                file_hash=file_hash,
+                summary=summary,
+                tags=tags,
+                processing_timestamp=datetime.utcnow().isoformat(),
+                metadata=json.dumps(metadata) if metadata else '{}',
+                document_type=document_type
+            )
+            
+            record = result.single()
+            doc_id = record['doc_id'] if record else None
+            logger.debug(f"Created simple document: {file_name} with {len(tags)} tags, type: {document_type}")
+            return doc_id
+    
+    def get_simple_documents(self, tag: Optional[str] = None, document_type: Optional[str] = None, 
+                           limit: int = 1000) -> List[Dict[str, Any]]:
+        """
+        Get simple documents with optional tag and/or document_type filter.
+        Returns documents with their summaries, tags, and document_type.
+        
+        Args:
+            tag: Optional tag name to filter by
+            document_type: Optional document type to filter by (email, text, image, pdf, imessage)
+        """
+        with self.driver.session() as session:
+            # Build query based on filters
+            where_clauses = ["d.processing_mode = 'simple'"]
+            params = {'limit': limit}
+            
+            if document_type:
+                where_clauses.append("d.document_type = $document_type")
+                params['document_type'] = document_type
+            
+            where_clause = " AND ".join(where_clauses)
+            
+            if tag:
+                query = f"""
+                MATCH (d:Document)-[:HAS_TAG]->(t:Tag {{name: $tag}})
+                WHERE {where_clause}
+                OPTIONAL MATCH (d)-[:HAS_TAG]->(all_tags:Tag)
+                WITH d, collect(DISTINCT all_tags.name) as tags
+                RETURN d.file_path as file_path,
+                       d.file_name as file_name,
+                       d.summary as summary,
+                       d.processing_timestamp as processing_timestamp,
+                       d.file_size as file_size,
+                       d.metadata as metadata,
+                       d.document_type as document_type,
+                       tags
+                ORDER BY d.processing_timestamp DESC
+                LIMIT $limit
+                """
+                params['tag'] = tag
+                result = session.run(query, params)
+            else:
+                query = f"""
+                MATCH (d:Document)
+                WHERE {where_clause}
+                OPTIONAL MATCH (d)-[:HAS_TAG]->(t:Tag)
+                WITH d, collect(DISTINCT t.name) as tags
+                RETURN d.file_path as file_path,
+                       d.file_name as file_name,
+                       d.summary as summary,
+                       d.processing_timestamp as processing_timestamp,
+                       d.file_size as file_size,
+                       d.metadata as metadata,
+                       d.document_type as document_type,
+                       tags
+                ORDER BY d.processing_timestamp DESC
+                LIMIT $limit
+                """
+                result = session.run(query, params)
+            
+            documents = []
+            for record in result:
+                doc_data = {
+                    'file_path': record['file_path'],
+                    'file_name': record['file_name'],
+                    'summary': record['summary'],
+                    'processing_timestamp': record['processing_timestamp'],
+                    'file_size': record['file_size'],
+                    'document_type': record['document_type'] or 'document',
+                    'tags': record['tags'] or []
+                }
+                
+                # Parse JSON metadata back to dict
+                if record['metadata']:
+                    try:
+                        doc_data['metadata'] = json.loads(record['metadata'])
+                    except:
+                        doc_data['metadata'] = {}
+                else:
+                    doc_data['metadata'] = {}
+                
+                documents.append(doc_data)
+            
+            return documents
+    
+    def get_all_tags(self) -> List[Dict[str, Any]]:
+        """Get all tags with document counts"""
+        with self.driver.session() as session:
+            query = """
+            MATCH (t:Tag)<-[:HAS_TAG]-(d:Document)
+            WHERE d.processing_mode = 'simple'
+            WITH t, count(d) as doc_count
+            RETURN t.name as name, doc_count
+            ORDER BY doc_count DESC, t.name ASC
+            """
+            
+            result = session.run(query)
+            tags = []
+            for record in result:
+                tags.append({
+                    'name': record['name'],
+                    'count': record['doc_count']
+                })
+            
+            return tags
+    
+    def get_document_types(self) -> List[Dict[str, Any]]:
+        """Get all document types with counts for simple documents"""
+        with self.driver.session() as session:
+            query = """
+            MATCH (d:Document)
+            WHERE d.processing_mode = 'simple'
+            WITH coalesce(d.document_type, 'document') as doc_type, count(d) as doc_count
+            RETURN doc_type as type, doc_count as count
+            ORDER BY doc_count DESC, doc_type ASC
+            """
+            
+            result = session.run(query)
+            types = []
+            for record in result:
+                types.append({
+                    'type': record['type'],
+                    'count': record['count']
+                })
+            
+            return types
+    
+    def get_simple_document_detail(self, file_path: str) -> Optional[Dict[str, Any]]:
+        """Get full details of a simple document including tags"""
+        with self.driver.session() as session:
+            query = """
+            MATCH (d:Document {file_path: $file_path})
+            WHERE d.processing_mode = 'simple'
+            OPTIONAL MATCH (d)-[:HAS_TAG]->(t:Tag)
+            RETURN d, collect(t.name) as tags
+            """
+            
+            result = session.run(query, file_path=file_path)
+            record = result.single()
+            
+            if record:
+                doc_data = dict(record['d'])
+                doc_data['tags'] = record['tags'] or []
+                
+                # Parse JSON metadata back to dict
+                if 'metadata' in doc_data and isinstance(doc_data['metadata'], str):
+                    try:
+                        doc_data['metadata'] = json.loads(doc_data['metadata'])
+                    except:
+                        doc_data['metadata'] = {}
+                
+                return doc_data
+            return None
 
