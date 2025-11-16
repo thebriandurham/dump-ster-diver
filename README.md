@@ -1,6 +1,6 @@
-# Epstein Explorer
+# Dump-ster Diver
 
-![Epstein Explorer](e-explorer.png)
+![Dump-ster Diver](d-diver.png)
 
 [![Docker](https://img.shields.io/badge/Docker-Ready-blue.svg)](https://www.docker.com/)
 [![Python](https://img.shields.io/badge/Python-3.11-green.svg)](https://www.python.org/)
@@ -9,7 +9,7 @@
 
 **A Knowledge Graph Forensics System for Document Analysis**
 
-Epstein Explorer is an AI-powered document analysis system that extracts entities, relationships, and insights from large document collections. Originally inspired by the publicly released Epstein document corpus, this tool transforms unstructured documents into an interconnected knowledge graph, making it easier to discover patterns, connections, and key information across thousands of files.
+Dump-ster Diver is an AI-powered document analysis system that extracts entities, relationships, and insights from large document collections. This tool transforms unstructured documents into an interconnected knowledge graph, making it easier to discover patterns, connections, and key information across thousands of files - whether you're analyzing legal documents, corporate archives, email dumps, or any other large-scale document repository.
 
 ## Table of Contents
 
@@ -27,7 +27,7 @@ Epstein Explorer is an AI-powered document analysis system that extracts entitie
 
 ## Features
 
-### 🎯 Dual Processing Modes
+### 🎯 Processing Mode
 
 **Simple Processing Mode** (Recommended for Large Collections)
 - Generates concise 1-2 sentence summaries for each document
@@ -36,18 +36,10 @@ Epstein Explorer is an AI-powered document analysis system that extracts entitie
 - Faster processing ideal for initial document review
 - Review status tracking and flagging system
 
-**Advanced Processing Mode** (Deep Analysis)
-- Full named entity extraction (People, Organizations, Events, Locations)
-- Relationship mapping between entities
-- Document similarity detection using embeddings
-- Cross-document entity deduplication
-- Email metadata extraction (sender, recipients, dates)
-
 ### 📄 Supported Document Types
 
-- **Text Files**: `.txt`, `.eml`, `.msg`
+- **Text Files**: `.txt`
 - **Images**: `.jpg`, `.jpeg`, `.png`, `.gif`, `.tif` (OCR via vision models)
-- **PDFs**: Scanned and text-based documents
 
 ### 🎨 Interactive Web Interface
 
@@ -58,7 +50,7 @@ Epstein Explorer is an AI-powered document analysis system that extracts entitie
 - Dark/light mode toggle
 
 ### 🤖 Configurable AI Models
-
+- Note: these are just what I used while testing this project
 - **Text Models**: llama3.2:3b, qwen3:4b-instruct, qwen3:8b, qwen3:30b
 - **Vision Models**: gemma3:4b, gemma3:12b, qwen3-vl:8b, qwen3-vl:32b
 - Switch models on-the-fly through the UI
@@ -84,15 +76,14 @@ Epstein Explorer is an AI-powered document analysis system that extracts entitie
                           │
                           ▼
 ┌─────────────────────────────────────────────────────────┐
-│                   Backend (Flask)                        │
+│                   Backend (Flask)                       │
 │      REST API • Document Processing Pipeline            │
-│                   Port: 4456                             │
+│                   Port: 4456                            │
 ├─────────────────────────────────────────────────────────┤
-│  • Document Ingestion                                    │
+│  • Document Ingestion                                   │
 │  • Text/Image/PDF Processing                            │
-│  • Entity & Relationship Extraction                      │
-│  • Document Summarization & Tagging                      │
-│  • Deduplication & Similarity Analysis                   │
+│  • Document Summarization & Tagging                     │
+│  • Deduplication & Similarity Analysis                  │
 └─────────────────────────────────────────────────────────┘
             │                           │
             ▼                           ▼
@@ -109,19 +100,11 @@ Epstein Explorer is an AI-powered document analysis system that extracts entitie
 2. **Content Extraction**: 
    - Text files: Direct read with encoding detection
    - Images: Vision model OCR (Ollama)
-   - PDFs: Vision model processing
-   - Emails: Metadata + body parsing
 3. **Simple Mode**:
    - LLM generates summary and tags
    - Document type classification
    - Save to Neo4j with metadata
-4. **Advanced Mode** (additional steps):
-   - Named entity extraction via LLM
-   - Relationship inference
-   - Entity deduplication against existing database
-   - Document embedding generation
-   - Similarity comparison with existing documents
-5. **State Management**: Tracks processed files to enable resume capability
+4. **State Management**: Tracks processed files to enable resume capability
 
 ### Key Components
 
@@ -612,7 +595,7 @@ The system can be accessed from other computers on your network:
 
 ### Inspiration
 
-This project was inspired by the [publicly released Epstein document corpus](https://epsteindocuments.info/), which demonstrated the need for tools to efficiently analyze and discover connections across large collections of unstructured documents. While originally developed for that use case, Epstein Explorer is designed to be a general-purpose knowledge graph forensics system applicable to any document collection.
+This project addresses the growing need for tools to efficiently analyze and discover connections across large collections of unstructured documents. Whether you're investigating legal cases, researching corporate communications, analyzing leaked document dumps, or organizing historical archives, Dump-ster Diver provides a powerful, AI-driven approach to extracting meaningful insights from document chaos.
 
 ### Built With
 
@@ -638,20 +621,5 @@ This project was inspired by the [publicly released Epstein document corpus](htt
 
 This project is provided as-is for educational and research purposes. Please ensure compliance with applicable laws and regulations when processing sensitive or confidential documents.
 
-### Contributing
-
-Contributions are welcome! Some areas for improvement:
-
-- Additional document format support (DOCX, HTML, etc.)
-- Advanced query interface for Neo4j
-- Export functionality (CSV, JSON, GraphML)
-- Batch processing optimizations
-- Additional entity types and relationship inference
-- Multi-language support
-
 ---
-
-**Built with 🔍 for document forensics and knowledge discovery**
-
-If you find this tool useful, please consider starring the repository and sharing it with others who might benefit from it!
 

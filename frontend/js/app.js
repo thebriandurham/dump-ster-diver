@@ -8,7 +8,7 @@ let statsRefreshInterval = null;
 
 // Initialize application
 document.addEventListener('DOMContentLoaded', () => {
-    console.log('Epstein Explorer initialized');
+    console.log('Dump-ster Diver initialized');
     
     // Setup navigation
     setupNavigation();

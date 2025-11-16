@@ -138,7 +138,7 @@ class EntityMatcher:
             return True
         
         # Check for first name + abbreviated last name
-        # e.g., "Jeffrey E." matches "Jeffrey Epstein"
+        # e.g., "John D." matches "John Doe"
         if self._is_first_plus_initial(name1, name2):
             logger.debug(f"    First+initial match (1->2): '{name1}' <-> '{name2}'")
             return True
@@ -173,7 +173,7 @@ class EntityMatcher:
         return norm1 == initials
     
     def _is_first_plus_initial(self, name1: str, name2: str) -> bool:
-        """Check if name1 is first name + last name initial (e.g., 'Jeffrey E.' vs 'Jeffrey Epstein')"""
+        """Check if name1 is first name + last name initial (e.g., 'John D.' vs 'John Doe')"""
         parts1 = self._normalize_name(name1).split()
         parts2 = self._normalize_name(name2).split()
         
@@ -191,7 +191,7 @@ class EntityMatcher:
             return False
         
         # Check if last part of name1 is initial of last part of name2
-        # Handle cases like "e" matching "epstein"
+        # Handle cases like "d" matching "doe"
         last1 = parts1[-1].replace('.', '')
         last2 = parts2[-1]
         
@@ -266,7 +266,7 @@ class EntityMatcher:
                 logger.info(f"✓ Exact match: '{entity.name}' -> '{existing['name']}'")
                 return existing
             
-            # Check for aliases/abbreviations (e.g., "Jeffrey E." matches "Jeffrey Epstein")
+            # Check for aliases/abbreviations (e.g., "John D." matches "John Doe")
             is_alias = self._are_aliases(entity.name, existing['name'])
             if is_alias:
                 logger.info(f"✓ Alias match: '{entity.name}' -> '{existing['name']}'")

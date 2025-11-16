@@ -3,7 +3,7 @@
 services:
   neo4j:
     image: neo4j:5.13
-    container_name: kg_neo4j
+    container_name: dd_neo4j
     ports:
       - "7474:7474"  # HTTP
       - "7687:7687"  # Bolt
@@ -17,7 +17,7 @@ services:
       - neo4j_data:/data
       - neo4j_logs:/logs
     networks:
-      - kg_network
+      - dd_network
     restart: unless-stopped
     healthcheck:
       test: ["CMD-SHELL", "cypher-shell -u neo4j -p knowledge_graph_2024 'RETURN 1' || exit 1"]
@@ -30,7 +30,7 @@ services:
     build:
       context: ./backend
       dockerfile: Dockerfile
-    container_name: kg_backend
+    container_name: dd_backend
     ports:
       - "4456:5000"
     environment:
@@ -44,7 +44,7 @@ services:
       - ./data:/data
       - ./state:/app/state
     networks:
-      - kg_network
+      - dd_network
     depends_on:
       neo4j:
         condition: service_healthy
@@ -54,13 +54,13 @@ services:
 
   frontend:
     image: nginx:alpine
-    container_name: kg_frontend
+    container_name: dd_frontend
     ports:
       - "4455:80"
     volumes:
       - ./frontend:/usr/share/nginx/html:ro
     networks:
-      - kg_network
+      - dd_network
     restart: unless-stopped
 
 volumes:
@@ -68,6 +68,6 @@ volumes:
   neo4j_logs:
 
 networks:
-  kg_network:
+  dd_network:
     driver: bridge
 

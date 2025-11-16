@@ -1,8 +1,8 @@
 #!/bin/bash
 
-# Knowledge Graph Forensics System Startup Script
+# Dump-ster Diver Startup Script
 
-echo "🚀 Knowledge Graph Forensics System"
+echo "🚀 Dump-ster Diver"
 echo "===================================="
 echo ""
 

@@ -1015,7 +1015,7 @@ def get_simple_document_detail(file_path):
 
 
 if __name__ == '__main__':
-    logger.info("Starting Knowledge Graph Forensics System")
+    logger.info("Starting Dump-ster Diver - Knowledge Graph Forensics System")
     logger.info(f"Neo4j URI: {Config.NEO4J_URI}")
     logger.info(f"Ollama Host: {Config.OLLAMA_HOST}")
     logger.info(f"Data Directory: {Config.DATA_DIR}")
