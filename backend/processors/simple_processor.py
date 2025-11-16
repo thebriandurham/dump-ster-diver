@@ -22,10 +22,22 @@ class SimpleProcessor:
         Returns:
             dict with 'summary' and 'tags' keys
         """
-        if not content or len(content.strip()) < 20:
+        # Check for empty content
+        if not content or len(content.strip()) < 10:
+            logger.warning(f"Content too short or empty. Length: {len(content) if content else 0}, Content preview: '{content[:100] if content else 'None'}'")
             return {
                 'summary': 'Document too short to analyze.',
-                'tags': []
+                'tags': ['processing-error'],
+                'processing_failed': True
+            }
+        
+        # Check if content indicates a processing failure
+        if content.startswith('[Summary generation failed') or content.startswith('[Processing failed'):
+            logger.error(f"Processing failure detected: {content[:200]}")
+            return {
+                'summary': 'Image processing failed.',
+                'tags': ['processing-error'],
+                'processing_failed': True
             }
         
         try:

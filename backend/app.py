@@ -13,11 +13,8 @@ from processors.text_processor import TextProcessor
 from processors.image_processor import ImageProcessor, PDFProcessor
 from processors.document_summarizer import DocumentSummarizer
 from processors.simple_processor import SimpleProcessor
-from extractors.entity_extractor import EntityExtractor
-from extractors.relationship_extractor import RelationshipExtractor
-from deduplication.entity_matcher import EntityMatcher
 from similarity.document_similarity import DocumentSimilarity
-from models import Document, EntityType, RelationshipType
+from models import Document
 
 # Configure logging
 logging.basicConfig(
@@ -32,11 +29,11 @@ CORS(app)
 app.config.from_object(Config)
 
 # Global state
+# Simple processing uses its own state management
 processing_active = False
 processing_thread = None
-activity_log = []  # Recent activity entries for UI
+activity_log = []
 MAX_ACTIVITY_LOG_SIZE = 100
-current_text_model = Config.TEXT_MODEL  # Dynamically changeable model
 
 # Initialize components
 try:
@@ -47,9 +44,6 @@ try:
     pdf_processor = PDFProcessor(Config.OLLAMA_HOST, Config.VISION_MODEL)
     document_summarizer = DocumentSummarizer(Config.OLLAMA_HOST, Config.TEXT_MODEL)
     simple_processor = SimpleProcessor(Config.OLLAMA_HOST, Config.TEXT_MODEL)
-    entity_extractor = EntityExtractor(Config.OLLAMA_HOST, Config.TEXT_MODEL)
-    relationship_extractor = RelationshipExtractor(Config.OLLAMA_HOST, Config.TEXT_MODEL)
-    entity_matcher = EntityMatcher(Config.OLLAMA_HOST, Config.TEXT_MODEL)
     doc_similarity = DocumentSimilarity()
     
     logger.info("All components initialized successfully")
@@ -105,8 +99,17 @@ def process_document(file_path: Path) -> bool:
         content = processed_data['content']
         metadata = processed_data.get('metadata', {})
         
-        summary = document_summarizer.generate_summary(content, metadata, max_words=100)
-        metadata['summary'] = summary
+        # For scanned documents, use SimpleProcessor for classification and tagging
+        if metadata.get('needs_simple_processing'):
+            logger.info(f"Using SimpleProcessor for scanned document: {file_path.name}")
+            simple_result = simple_processor.generate_summary_and_tags(content, metadata)
+            metadata['summary'] = simple_result['summary']
+            metadata['tags'] = simple_result.get('tags', [])
+            metadata['document_type'] = simple_result.get('document_type', 'generic-document')
+        else:
+            # Use regular document summarizer for non-scanned images and text documents
+            summary = document_summarizer.generate_summary(content, metadata, max_words=100)
+            metadata['summary'] = summary
         
         # Create document node
         document = Document(
@@ -305,173 +308,6 @@ def get_stats():
         return jsonify({'error': str(e)}), 500
 
 
-@app.route('/process/start', methods=['POST'])
-def start_processing():
-    """Start document processing"""
-    global processing_thread, processing_active
-    
-    if processing_active:
-        return jsonify({'error': 'Processing already active'}), 400
-    
-    try:
-        processing_thread = threading.Thread(target=process_all_documents)
-        processing_thread.start()
-        
-        return jsonify({'message': 'Processing started', 'status': 'running'})
-    except Exception as e:
-        logger.error(f"Error starting processing: {e}")
-        return jsonify({'error': str(e)}), 500
-
-
-@app.route('/process/stop', methods=['POST'])
-def stop_processing():
-    """Stop document processing"""
-    global processing_active
-    
-    if not processing_active:
-        return jsonify({'error': 'No processing active'}), 400
-    
-    processing_active = False
-    return jsonify({'message': 'Processing stopped'})
-
-
-@app.route('/process/status', methods=['GET'])
-def get_processing_status():
-    """Get processing status"""
-    try:
-        stats = state_manager.get_processing_stats()
-        current_file = state_manager.get_current_file()
-        
-        return jsonify({
-            'active': processing_active,
-            'current_file': current_file,
-            'stats': stats
-        })
-    except Exception as e:
-        logger.error(f"Error getting processing status: {e}")
-        return jsonify({'error': str(e)}), 500
-
-
-@app.route('/process/activity', methods=['GET'])
-def get_activity_log():
-    """Get recent activity log entries"""
-    try:
-        # Get the number of entries requested (default 50)
-        limit = request.args.get('limit', 50, type=int)
-        return jsonify({'activities': activity_log[:limit]})
-    except Exception as e:
-        logger.error(f"Error getting activity log: {e}")
-        return jsonify({'error': str(e)}), 500
-
-
-@app.route('/entities', methods=['GET'])
-def get_entities():
-    """Get entities with optional filtering"""
-    try:
-        entity_type_str = request.args.get('type')
-        confidence = float(request.args.get('confidence', 0.0))
-        limit = int(request.args.get('limit', 1000))
-        
-        entity_type = None
-        if entity_type_str:
-            entity_type = EntityType[entity_type_str.upper()]
-        
-        entities = neo4j_client.get_entities(entity_type, confidence, limit)
-        
-        return jsonify({'entities': entities, 'count': len(entities)})
-    except Exception as e:
-        logger.error(f"Error getting entities: {e}")
-        return jsonify({'error': str(e)}), 500
-
-
-@app.route('/entities/<name>', methods=['GET'])
-def get_entity(name):
-    """Get specific entity"""
-    try:
-        entity_type_str = request.args.get('type')
-        entity_type = EntityType[entity_type_str.upper()] if entity_type_str else None
-        
-        entity = neo4j_client.get_entity(name, entity_type)
-        
-        if entity:
-            return jsonify(entity)
-        else:
-            return jsonify({'error': 'Entity not found'}), 404
-    except Exception as e:
-        logger.error(f"Error getting entity: {e}")
-        return jsonify({'error': str(e)}), 500
-
-
-@app.route('/relationships', methods=['GET'])
-def get_relationships():
-    """Get relationships with optional filtering"""
-    try:
-        entity_name = request.args.get('entity')
-        rel_type_str = request.args.get('type')
-        
-        rel_type = None
-        if rel_type_str:
-            rel_type = RelationshipType[rel_type_str.upper()]
-        
-        relationships = neo4j_client.get_relationships(entity_name, rel_type)
-        
-        return jsonify({'relationships': relationships, 'count': len(relationships)})
-    except Exception as e:
-        logger.error(f"Error getting relationships: {e}")
-        return jsonify({'error': str(e)}), 500
-
-
-@app.route('/graph', methods=['GET'])
-def get_graph():
-    """Get graph data for visualization"""
-    try:
-        confidence = float(request.args.get('confidence', 0.5))
-        
-        graph_data = neo4j_client.get_graph_data(confidence)
-        
-        return jsonify(graph_data)
-    except Exception as e:
-        logger.error(f"Error getting graph data: {e}")
-        return jsonify({'error': str(e)}), 500
-
-
-@app.route('/timeline', methods=['GET'])
-def get_timeline():
-    """Get timeline data"""
-    try:
-        start_date = request.args.get('start')
-        end_date = request.args.get('end')
-        
-        timeline = neo4j_client.get_timeline_data(start_date, end_date)
-        
-        return jsonify({'timeline': timeline, 'count': len(timeline)})
-    except Exception as e:
-        logger.error(f"Error getting timeline: {e}")
-        return jsonify({'error': str(e)}), 500
-
-
-@app.route('/search', methods=['GET'])
-def search():
-    """Search entities and documents"""
-    try:
-        query = request.args.get('q', '')
-        entity_types_str = request.args.get('types', '')
-        
-        if not query:
-            return jsonify({'error': 'Query parameter required'}), 400
-        
-        entity_types = None
-        if entity_types_str:
-            entity_types = [EntityType[t.strip().upper()] for t in entity_types_str.split(',')]
-        
-        results = neo4j_client.search(query, entity_types)
-        
-        return jsonify(results)
-    except Exception as e:
-        logger.error(f"Error searching: {e}")
-        return jsonify({'error': str(e)}), 500
-
-
 @app.route('/documents', methods=['GET'])
 def get_documents():
     """Get documents with optional filtering"""
@@ -572,6 +408,81 @@ def view_document(file_path):
         return jsonify({'error': str(e)}), 500
 
 
+@app.route('/documents/image/<path:file_path>', methods=['GET'])
+def view_image(file_path):
+    """Serve binary image file"""
+    try:
+        from pathlib import Path
+        from flask import send_file
+        import mimetypes
+        
+        logger.info(f"Request to view image: {file_path}")
+        
+        # Handle both absolute paths and relative paths
+        if file_path.startswith('data/'):
+            safe_path = Path('/') / file_path
+        elif file_path.startswith('/'):
+            safe_path = Path(file_path)
+        else:
+            safe_path = Path(Config.DATA_DIR) / file_path
+        
+        # Resolve to absolute path
+        safe_path = safe_path.resolve()
+        data_dir = Path(Config.DATA_DIR).resolve()
+        
+        logger.info(f"Resolved image path: {safe_path}")
+        
+        # Security check: ensure file is within data directory
+        try:
+            safe_path.relative_to(data_dir)
+        except ValueError:
+            logger.warning(f"Access denied: {safe_path} is outside {data_dir}")
+            return jsonify({'error': 'Access denied: file outside data directory'}), 403
+        
+        # Check file exists
+        if not safe_path.exists():
+            logger.warning(f"Image not found: {safe_path}")
+            return jsonify({'error': f'Image not found: {safe_path}'}), 404
+        
+        # Verify it's an image file
+        image_extensions = ['.jpg', '.jpeg', '.png', '.gif', '.bmp', '.tiff', '.tif', '.webp']
+        if safe_path.suffix.lower() not in image_extensions:
+            logger.warning(f"Not an image file: {safe_path}")
+            return jsonify({'error': 'Not an image file'}), 400
+        
+        # Determine mimetype
+        mimetype, _ = mimetypes.guess_type(str(safe_path))
+        if not mimetype:
+            # Default to common image types
+            ext_to_mime = {
+                '.jpg': 'image/jpeg',
+                '.jpeg': 'image/jpeg',
+                '.png': 'image/png',
+                '.gif': 'image/gif',
+                '.bmp': 'image/bmp',
+                '.tiff': 'image/tiff',
+                '.tif': 'image/tiff',
+                '.webp': 'image/webp'
+            }
+            mimetype = ext_to_mime.get(safe_path.suffix.lower(), 'application/octet-stream')
+        
+        logger.info(f"Serving image with mimetype: {mimetype}")
+        
+        # Send the file
+        return send_file(
+            str(safe_path),
+            mimetype=mimetype,
+            as_attachment=False,
+            download_name=safe_path.name
+        )
+    
+    except Exception as e:
+        logger.error(f"Error serving image: {e}")
+        import traceback
+        logger.error(traceback.format_exc())
+        return jsonify({'error': str(e)}), 500
+
+
 @app.route('/similar/<path:file_path>', methods=['GET'])
 def get_similar_documents(file_path):
     """Get similar documents"""
@@ -584,44 +495,6 @@ def get_similar_documents(file_path):
         return jsonify({'similar_documents': similar, 'count': len(similar)})
     except Exception as e:
         logger.error(f"Error getting similar documents: {e}")
-        return jsonify({'error': str(e)}), 500
-
-
-@app.route('/annotate', methods=['POST'])
-def annotate():
-    """Manual annotation of entities"""
-    try:
-        data = request.json
-        action = data.get('action')  # update, merge, delete
-        
-        if action == 'update':
-            name = data.get('name')
-            entity_type = EntityType[data.get('type').upper()]
-            updates = data.get('updates', {})
-            
-            neo4j_client.update_entity(name, entity_type, updates)
-            return jsonify({'message': 'Entity updated'})
-        
-        elif action == 'merge':
-            source = data.get('source')
-            target = data.get('target')
-            entity_type = EntityType[data.get('type').upper()]
-            
-            neo4j_client.merge_entities(source, target, entity_type)
-            return jsonify({'message': 'Entities merged'})
-        
-        elif action == 'delete':
-            name = data.get('name')
-            entity_type = EntityType[data.get('type').upper()]
-            
-            neo4j_client.delete_entity(name, entity_type)
-            return jsonify({'message': 'Entity deleted'})
-        
-        else:
-            return jsonify({'error': 'Invalid action'}), 400
-    
-    except Exception as e:
-        logger.error(f"Error in annotation: {e}")
         return jsonify({'error': str(e)}), 500
 
 
@@ -662,20 +535,11 @@ def reset_all():
 def clear_database():
     """Clear all data from Neo4j database and reset processing state"""
     try:
-        # Stop any active processing first
-        global processing_active
-        if processing_active:
-            return jsonify({'error': 'Cannot clear database while processing is active. Stop processing first.'}), 400
-        
         # Clear Neo4j database
         neo4j_client.clear_all_data()
         
         # Reset processing state
         state_manager.reset_all()
-        
-        # Clear activity log
-        global activity_log
-        activity_log = []
         
         logger.info("Database and processing state cleared successfully")
         return jsonify({'message': 'Database and processing state cleared successfully'})
@@ -684,16 +548,85 @@ def clear_database():
         return jsonify({'error': str(e)}), 500
 
 
-@app.route('/config/model', methods=['GET'])
-def get_model():
-    """Get current text model"""
+@app.route('/database/clean-entities', methods=['POST'])
+def clean_entities():
+    """Remove all entity nodes and relationships, keep only documents"""
+    try:
+        with neo4j_client.driver.session() as session:
+            # Delete all entity nodes (Person, Organization, Event, Location) and their relationships
+            result = session.run("""
+                MATCH (n)
+                WHERE n:Person OR n:Organization OR n:Event OR n:Location
+                DETACH DELETE n
+                RETURN count(n) as deleted_count
+            """)
+            record = result.single()
+            deleted_count = record['deleted_count'] if record else 0
+            
+            logger.info(f"Cleaned {deleted_count} entity nodes from database")
+            return jsonify({
+                'message': f'Successfully removed {deleted_count} entities and their relationships',
+                'deleted_count': deleted_count
+            })
+    except Exception as e:
+        logger.error(f"Error cleaning entities: {e}")
+        return jsonify({'error': str(e)}), 500
+
+
+@app.route('/config/vision-model', methods=['GET'])
+def get_vision_model():
+    """Get current vision model for image processing"""
     try:
         return jsonify({
-            'current_model': current_text_model,
+            'vision_model': Config.VISION_MODEL,
+            'success': True
+        })
+    except Exception as e:
+        logger.error(f"Error getting vision model: {e}")
+        return jsonify({'error': str(e)}), 500
+
+
+@app.route('/config/vision-model', methods=['POST'])
+def set_vision_model():
+    """Set vision model for image processing"""
+    try:
+        data = request.get_json()
+        new_model = data.get('model')
+        
+        if not new_model:
+            return jsonify({'error': 'Model name required'}), 400
+        
+        # Update the config (in memory for this session)
+        Config.VISION_MODEL = new_model
+        
+        # Update the image processor instance
+        global image_processor, pdf_processor
+        image_processor = ImageProcessor(Config.OLLAMA_HOST, Config.VISION_MODEL)
+        pdf_processor = PDFProcessor(Config.OLLAMA_HOST, Config.VISION_MODEL)
+        
+        logger.info(f"Vision model changed to: {new_model}")
+        
+        return jsonify({
+            'success': True,
+            'vision_model': Config.VISION_MODEL,
+            'message': f'Vision model set to {new_model}'
+        })
+    except Exception as e:
+        logger.error(f"Error setting vision model: {e}")
+        return jsonify({'error': str(e)}), 500
+
+
+@app.route('/config/model', methods=['GET'])
+def get_model():
+    """Get current text model for simple processing"""
+    try:
+        return jsonify({
+            'current_model': Config.TEXT_MODEL,
             'available_models': [
                 'llama3.2:3b',
                 'qwen3:4b-instruct',
-                'qwen3:8b'
+                'qwen3:8b',
+                'qwen3:30b-a3b-instruct-2507-fp16'
             ]
         })
     except Exception as e:
@@ -703,14 +636,8 @@ def get_model():
 
 @app.route('/config/model', methods=['POST'])
 def set_model():
-    """Set text model (affects entity extraction, relationship extraction, and summarization)"""
+    """Set text model for simple processing"""
     try:
-        global current_text_model, entity_extractor, relationship_extractor, entity_matcher, document_summarizer
-        
-        # Check if processing is active
-        if processing_active:
-            return jsonify({'error': 'Cannot change model while processing is active. Stop processing first.'}), 400
-        
         data = request.json
         new_model = data.get('model')
         
@@ -722,22 +649,17 @@ def set_model():
         if new_model not in allowed_models:
             return jsonify({'error': f'Invalid model. Must be one of: {", ".join(allowed_models)}'}), 400
         
-        logger.info(f"Switching text model from {current_text_model} to {new_model}")
+        logger.info(f"Switching text model to {new_model}")
         
-        # Update global model
-        current_text_model = new_model
-        
-        # Reinitialize components that use the text model
-        entity_extractor = EntityExtractor(Config.OLLAMA_HOST, current_text_model)
-        relationship_extractor = RelationshipExtractor(Config.OLLAMA_HOST, current_text_model)
-        entity_matcher = EntityMatcher(Config.OLLAMA_HOST, current_text_model)
-        document_summarizer = DocumentSummarizer(Config.OLLAMA_HOST, current_text_model)
-        simple_processor = SimpleProcessor(Config.OLLAMA_HOST, current_text_model)
+        # Reinitialize simple processor with new model
+        global simple_processor, document_summarizer
+        document_summarizer = DocumentSummarizer(Config.OLLAMA_HOST, new_model)
+        simple_processor = SimpleProcessor(Config.OLLAMA_HOST, new_model)
         
         logger.info(f"Successfully switched to model: {new_model}")
         return jsonify({
             'message': f'Model changed to {new_model}',
-            'current_model': current_text_model
+            'current_model': new_model
         })
     except Exception as e:
         logger.error(f"Error setting model: {e}")
@@ -774,8 +696,19 @@ def process_document_simple(file_path: Path) -> bool:
         content = processed_data['content']
         metadata = processed_data.get('metadata', {})
         
+        # Log the content length for debugging
+        logger.info(f"Processing {file_path.name}: content length = {len(content)} chars")
+        
         # Generate summary, tags, and document type classification
         result = simple_processor.generate_summary_and_tags(content, metadata)
+        
+        # Check if processing actually failed
+        if result.get('processing_failed', False):
+            error_msg = f"Processing failed: {result['summary']}"
+            logger.error(f"Failed to process {file_path.name}: {error_msg}")
+            add_activity(f"✗ Failed {file_path.name}: {error_msg}", 'error')
+            state_manager.mark_file_failed(str(file_path), error_msg)
+            return False
         
         # Save to database with LLM-determined document type
         neo4j_client.create_simple_document(
@@ -876,24 +809,146 @@ def start_simple_processing():
         return jsonify({'error': str(e)}), 500
 
 
+@app.route('/simple/process/stop', methods=['POST'])
+def stop_simple_processing():
+    """Stop simple document processing"""
+    global processing_active
+    
+    if not processing_active:
+        return jsonify({'message': 'No processing active'}), 200
+    
+    try:
+        processing_active = False
+        return jsonify({'message': 'Processing stopped', 'status': 'stopped'})
+    except Exception as e:
+        logger.error(f"Error stopping processing: {e}")
+        return jsonify({'error': str(e)}), 500
+
+
+@app.route('/simple/process/status', methods=['GET'])
+def get_simple_processing_status():
+    """Get simple processing status"""
+    try:
+        stats = state_manager.get_processing_stats()
+        current_file = state_manager.get_current_file()
+        
+        return jsonify({
+            'active': processing_active,
+            'status': 'running' if processing_active else 'idle',
+            'current_file': current_file,
+            'stats': {
+                'total_files': stats.get('total_files', 0),
+                'completed': stats.get('completed', 0),
+                'failed': stats.get('failed', 0),
+                'skipped': stats.get('skipped', 0),
+                'average_time': stats.get('average_time', 0),
+                'progress_percentage': stats.get('progress_percentage', 0),
+                'eta_seconds': stats.get('eta_seconds', 0)
+            },
+            'start_time': stats.get('start_time', None)
+        })
+    except Exception as e:
+        logger.error(f"Error getting processing status: {e}")
+        return jsonify({'error': str(e)}), 500
+
+
+@app.route('/simple/process/activity', methods=['GET'])
+def get_simple_processing_activity():
+    """Get recent processing activity"""
+    try:
+        limit = int(request.args.get('limit', 20))
+        return jsonify({
+            'activities': activity_log[:limit]
+        })
+    except Exception as e:
+        logger.error(f"Error getting activity: {e}")
+        return jsonify({'error': str(e)}), 500
+
+
 @app.route('/simple/documents', methods=['GET'])
 def get_simple_documents():
-    """Get simple documents with optional tag and document_type filters"""
+    """Get simple documents with optional filters"""
     try:
         tag = request.args.get('tag')
         document_type = request.args.get('document_type')
+        review_status = request.args.get('review_status')
+        flag_filter = request.args.get('flag_filter')
         limit = int(request.args.get('limit', 1000))
         
-        documents = neo4j_client.get_simple_documents(tag, document_type, limit)
+        documents = neo4j_client.get_simple_documents(tag, document_type, review_status, flag_filter, limit)
         
         return jsonify({
             'documents': documents,
             'count': len(documents),
             'filtered_by_tag': tag,
-            'filtered_by_type': document_type
+            'filtered_by_type': document_type,
+            'filtered_by_review': review_status,
+            'filtered_by_flag': flag_filter
         })
     except Exception as e:
         logger.error(f"Error getting simple documents: {e}")
+        return jsonify({'error': str(e)}), 500
+
+
+@app.route('/simple/document/<path:file_path>/review', methods=['PATCH'])
+def update_document_review_status(file_path):
+    """Update document review status"""
+    try:
+        # Flask's <path> converter removes leading slashes, so add it back if needed
+        if not file_path.startswith('/'):
+            file_path = '/' + file_path
+        
+        data = request.get_json()
+        if data is None or 'reviewed' not in data:
+            return jsonify({'error': 'Missing "reviewed" field in request body'}), 400
+        
+        reviewed = bool(data['reviewed'])
+        success = neo4j_client.update_document_review_status(file_path, reviewed)
+        
+        if success:
+            return jsonify({
+                'success': True,
+                'file_path': file_path,
+                'reviewed': reviewed
+            })
+        else:
+            return jsonify({'error': 'Document not found'}), 404
+    except Exception as e:
+        logger.error(f"Error updating review status: {e}")
+        return jsonify({'error': str(e)}), 500
+
+
+@app.route('/simple/document/<path:file_path>/flag', methods=['PATCH'])
+def update_document_flag(file_path):
+    """Update document flag"""
+    try:
+        # Flask's <path> converter removes leading slashes, so add it back if needed
+        if not file_path.startswith('/'):
+            file_path = '/' + file_path
+        
+        data = request.get_json()
+        if data is None or 'flag' not in data:
+            return jsonify({'error': 'Missing "flag" field in request body'}), 400
+        
+        flag = data['flag']
+        
+        # Validate flag value
+        valid_flags = ['important', 'needs-review', 'follow-up', None]
+        if flag not in valid_flags:
+            return jsonify({'error': f'Invalid flag value. Must be one of: {valid_flags}'}), 400
+        
+        success = neo4j_client.update_document_flag(file_path, flag)
+        
+        if success:
+            return jsonify({
+                'success': True,
+                'file_path': file_path,
+                'flag': flag
+            })
+        else:
+            return jsonify({'error': 'Document not found'}), 404
+    except Exception as e:
+        logger.error(f"Error updating flag: {e}")
         return jsonify({'error': str(e)}), 500
 
 

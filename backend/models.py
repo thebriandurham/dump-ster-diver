@@ -114,6 +114,8 @@ class Document:
     status: str = "pending"  # pending, processing, completed, failed
     error_message: Optional[str] = None
     metadata: Dict[str, Any] = field(default_factory=dict)
+    reviewed: bool = False  # User review tracking
+    flag: Optional[str] = None  # Flag type: "important", "needs-review", "follow-up", or None
     
     def to_dict(self) -> Dict[str, Any]:
         """Convert document to dictionary"""
@@ -128,7 +130,9 @@ class Document:
             'processing_duration': self.processing_duration,
             'status': self.status,
             'error_message': self.error_message,
-            'metadata': self.metadata
+            'metadata': self.metadata,
+            'reviewed': self.reviewed,
+            'flag': self.flag
         }
 
 @dataclass

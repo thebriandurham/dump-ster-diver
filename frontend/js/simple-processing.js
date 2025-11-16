@@ -16,6 +16,7 @@ function initializeSimpleProcessingView() {
     
     // Setup model selector
     document.getElementById('simpleModelSelector').addEventListener('change', handleSimpleModelChange);
+    document.getElementById('visionModelSelector').addEventListener('change', handleVisionModelChange);
     
     // Check status immediately on load
     checkSimpleProcessingStatus();
@@ -63,7 +64,7 @@ async function startSimpleProcessing() {
 // Stop simple processing
 async function stopSimpleProcessing() {
     try {
-        const response = await fetch(`${window.app.API_BASE_URL}/process/stop`, {
+        const response = await fetch(`${window.app.API_BASE_URL}/simple/process/stop`, {
             method: 'POST'
         });
         
@@ -97,7 +98,7 @@ async function stopSimpleProcessing() {
 // Check processing status
 async function checkSimpleProcessingStatus() {
     try {
-        const response = await fetch(`${window.app.API_BASE_URL}/process/status`);
+        const response = await fetch(`${window.app.API_BASE_URL}/simple/process/status`);
         const data = await response.json();
         
         if (data.error) {
@@ -165,7 +166,7 @@ async function checkSimpleProcessingStatus() {
 // Load activity log
 async function loadSimpleActivityLog() {
     try {
-        const response = await fetch(`${window.app.API_BASE_URL}/process/activity?limit=20`);
+        const response = await fetch(`${window.app.API_BASE_URL}/simple/process/activity?limit=20`);
         const data = await response.json();
         
         if (data.error) {
@@ -227,6 +228,35 @@ async function handleSimpleModelChange() {
     } catch (error) {
         console.error('Error changing model:', error);
         alert(`Error changing model: ${error.message}`);
+    }
+}
+
+// Handle vision model change
+async function handleVisionModelChange() {
+    const selector = document.getElementById('visionModelSelector');
+    const newModel = selector.value;
+    
+    try {
+        const response = await fetch(`${window.app.API_BASE_URL}/config/vision-model`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({ model: newModel })
+        });
+        
+        const data = await response.json();
+        
+        if (data.error) {
+            alert(`Error changing vision model: ${data.error}`);
+            return;
+        }
+        
+        console.log(`Vision model changed to: ${newModel}`);
+        
+    } catch (error) {
+        console.error('Error changing vision model:', error);
+        alert(`Error changing vision model: ${error.message}`);
     }
 }
 

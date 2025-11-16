@@ -2,6 +2,8 @@
 
 let currentTagFilter = null;
 let currentDocumentTypeFilter = null;
+let currentReviewFilter = null;
+let currentFlagFilter = null;
 let allDocuments = [];
 
 // Initialize library view
@@ -10,6 +12,32 @@ function initializeLibraryView() {
     
     // Setup refresh button
     document.getElementById('refreshLibrary').addEventListener('click', loadLibrary);
+    
+    // Setup review filter buttons
+    document.querySelectorAll('.review-filter-button').forEach(btn => {
+        btn.addEventListener('click', () => {
+            // Update active state
+            document.querySelectorAll('.review-filter-button').forEach(b => b.classList.remove('active'));
+            btn.classList.add('active');
+            
+            // Update filter and reload
+            currentReviewFilter = btn.dataset.value || null;
+            loadDocuments();
+        });
+    });
+    
+    // Setup flag filter buttons
+    document.querySelectorAll('.flag-filter-button').forEach(btn => {
+        btn.addEventListener('click', () => {
+            // Update active state
+            document.querySelectorAll('.flag-filter-button').forEach(b => b.classList.remove('active'));
+            btn.classList.add('active');
+            
+            // Update filter and reload
+            currentFlagFilter = btn.dataset.value || null;
+            loadDocuments();
+        });
+    });
     
     // Load library on first view
     loadLibrary();
@@ -184,7 +212,7 @@ function createTagButton(name, count, isAll) {
     return button;
 }
 
-// Load documents (with optional tag and document type filters)
+// Load documents (with optional filters)
 async function loadDocuments() {
     const documentListContainer = document.getElementById('libraryDocumentList');
     const docCountSpan = document.getElementById('libraryDocCount');
@@ -198,6 +226,12 @@ async function loadDocuments() {
         }
         if (currentDocumentTypeFilter) {
             url += `&document_type=${encodeURIComponent(currentDocumentTypeFilter)}`;
+        }
+        if (currentReviewFilter) {
+            url += `&review_status=${encodeURIComponent(currentReviewFilter)}`;
+        }
+        if (currentFlagFilter) {
+            url += `&flag_filter=${encodeURIComponent(currentFlagFilter)}`;
         }
         
         const response = await fetch(url);
@@ -250,16 +284,47 @@ function createDocumentCard(doc) {
     const card = document.createElement('div');
     card.className = 'document-card';
     
+    // Add CSS classes for visual states
+    if (doc.reviewed) {
+        card.classList.add('reviewed');
+    }
+    if (doc.flag) {
+        card.classList.add(`flagged-${doc.flag}`);
+    }
+    
     // Format date
     const date = doc.processing_timestamp ? new Date(doc.processing_timestamp).toLocaleDateString() : 'Unknown date';
     
     // Format file size
     const fileSize = window.app.formatFileSize(doc.file_size || 0);
     
+    // Build status indicators
+    let statusIndicators = '';
+    if (doc.reviewed || doc.flag) {
+        statusIndicators = '<div class="document-status-indicators">';
+        
+        if (doc.reviewed) {
+            statusIndicators += '<span class="status-badge reviewed" title="Reviewed">✓</span>';
+        }
+        
+        if (doc.flag === 'important') {
+            statusIndicators += '<span class="status-badge flag-important" title="Important">⭐</span>';
+        } else if (doc.flag === 'needs-review') {
+            statusIndicators += '<span class="status-badge flag-needs-review" title="Needs Review">🔍</span>';
+        } else if (doc.flag === 'follow-up') {
+            statusIndicators += '<span class="status-badge flag-follow-up" title="Follow-up">📌</span>';
+        }
+        
+        statusIndicators += '</div>';
+    }
+    
     card.innerHTML = `
         <div class="document-card-header">
-            <h3 class="document-title">${escapeHtml(doc.file_name)}</h3>
-            <span class="document-meta">${date} • ${fileSize}</span>
+            <div>
+                <h3 class="document-title">${escapeHtml(doc.file_name)}</h3>
+                <span class="document-meta">${date} • ${fileSize}</span>
+            </div>
+            ${statusIndicators}
         </div>
         <div class="document-summary">${escapeHtml(doc.summary || 'No summary available')}</div>
         <div class="document-tags">
@@ -329,11 +394,56 @@ async function showDocumentModal(doc) {
         let content = `
             <div class="document-detail">
                 <div class="detail-section">
-                    <div style="margin-bottom: 10px;">
+                    <div style="margin-bottom: 10px;">`;
+        
+        // Show appropriate buttons based on image type
+        const imageType = metadata.image_type;
+        if (imageType === 'scanned-document') {
+            // Scanned document: show transcription and original scan buttons
+            content += `
+                        <button id="viewTranscription" class="btn btn-primary" style="width: 100%; margin-bottom: 10px;">
+                            📄 View Transcription
+                        </button>
+                        <button id="viewOriginalImage" class="btn btn-secondary" style="width: 100%;">
+                            🖼️ View Original Scan
+                        </button>`;
+        } else if (imageType === 'photo') {
+            // Photo: show only image viewer button
+            content += `
+                        <button id="viewOriginalImage" class="btn btn-primary" style="width: 100%;">
+                            🖼️ View Original Image
+                        </button>`;
+        } else {
+            // Text document or other: show original document button
+            content += `
                         <button id="viewDocumentContent" class="btn btn-primary" style="width: 100%;">
                             📄 View Original Document
+                        </button>`;
+        }
+        
+        content += `
+                    </div>
+                </div>
+                
+                <div class="detail-section document-actions">
+                    <h3>Review & Flags</h3>
+                    <div style="display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 10px;">
+                        <button id="toggleReviewBtn" class="btn review-toggle-button" data-reviewed="${fullDoc.reviewed || false}">
+                            ${fullDoc.reviewed ? '✓ Reviewed' : 'Mark as Reviewed'}
                         </button>
                     </div>
+                    <div class="flag-selector">
+                        <label style="font-weight: bold; display: block; margin-bottom: 5px;">Flag:</label>
+                        <div style="display: flex; gap: 5px; flex-wrap: wrap;">
+                            <button class="btn flag-btn ${fullDoc.flag === 'important' ? 'active' : ''}" data-flag="important">⭐ Important</button>
+                            <button class="btn flag-btn ${fullDoc.flag === 'needs-review' ? 'active' : ''}" data-flag="needs-review">🔍 Needs Review</button>
+                            <button class="btn flag-btn ${fullDoc.flag === 'follow-up' ? 'active' : ''}" data-flag="follow-up">📌 Follow-up</button>
+                            <button class="btn flag-btn ${!fullDoc.flag ? 'active' : ''}" data-flag="none">Clear Flag</button>
+                        </div>
+                    </div>
+                </div>
+                
+                <div class="detail-section">
                     <h3>Summary</h3>
                     <p>${escapeHtml(fullDoc.summary || 'No summary available')}</p>
                 </div>
@@ -383,9 +493,72 @@ async function showDocumentModal(doc) {
         
         modalBody.innerHTML = content;
         
-        // Add event listener for view content button
-        document.getElementById('viewDocumentContent').addEventListener('click', () => {
-            viewDocumentContent(fullDoc.file_path);
+        // Add event listeners based on button type
+        const viewDocButton = document.getElementById('viewDocumentContent');
+        if (viewDocButton) {
+            viewDocButton.addEventListener('click', () => {
+                viewDocumentContent(fullDoc.file_path);
+            });
+        }
+        
+        const viewTranscriptionButton = document.getElementById('viewTranscription');
+        if (viewTranscriptionButton) {
+            viewTranscriptionButton.addEventListener('click', () => {
+                toggleTranscription(fullDoc.file_path, metadata.transcription);
+            });
+        }
+        
+        const viewImageButton = document.getElementById('viewOriginalImage');
+        if (viewImageButton) {
+            viewImageButton.addEventListener('click', () => {
+                toggleImage(fullDoc.file_path);
+            });
+        }
+        
+        // Add event listener for review toggle button
+        document.getElementById('toggleReviewBtn').addEventListener('click', async (e) => {
+            const btn = e.target;
+            const currentReviewed = btn.dataset.reviewed === 'true';
+            const newReviewed = !currentReviewed;
+            
+            const success = await updateDocumentReviewStatus(fullDoc.file_path, newReviewed);
+            if (success) {
+                btn.dataset.reviewed = newReviewed;
+                btn.textContent = newReviewed ? '✓ Reviewed' : 'Mark as Reviewed';
+                
+                // Update document in allDocuments array
+                const docIndex = allDocuments.findIndex(d => d.file_path === fullDoc.file_path);
+                if (docIndex !== -1) {
+                    allDocuments[docIndex].reviewed = newReviewed;
+                }
+                
+                // Reload documents to refresh the list
+                await loadDocuments();
+            }
+        });
+        
+        // Add event listeners for flag buttons
+        document.querySelectorAll('.flag-btn').forEach(btn => {
+            btn.addEventListener('click', async (e) => {
+                const clickedBtn = e.target;
+                const flagValue = clickedBtn.dataset.flag === 'none' ? null : clickedBtn.dataset.flag;
+                
+                const success = await updateDocumentFlag(fullDoc.file_path, flagValue);
+                if (success) {
+                    // Update active state
+                    document.querySelectorAll('.flag-btn').forEach(b => b.classList.remove('active'));
+                    clickedBtn.classList.add('active');
+                    
+                    // Update document in allDocuments array
+                    const docIndex = allDocuments.findIndex(d => d.file_path === fullDoc.file_path);
+                    if (docIndex !== -1) {
+                        allDocuments[docIndex].flag = flagValue;
+                    }
+                    
+                    // Reload documents to refresh the list
+                    await loadDocuments();
+                }
+            });
         });
         
     } catch (error) {
@@ -460,6 +633,115 @@ async function viewDocumentContent(filePath) {
     }
 }
 
+// View transcription for scanned documents
+async function toggleTranscription(filePath, transcription) {
+    const contentSection = document.getElementById('documentContentSection');
+    const contentDisplay = document.getElementById('documentContentDisplay');
+    const viewButton = document.getElementById('viewTranscription');
+    
+    // Check if already visible
+    if (contentSection.style.display === 'block' && viewButton.textContent.includes('Hide')) {
+        // Hide it
+        contentSection.style.display = 'none';
+        viewButton.textContent = '📄 View Transcription';
+        return;
+    }
+    
+    // Show the section
+    contentSection.style.display = 'block';
+    contentDisplay.innerHTML = '<div class="spinner"></div>';
+    
+    // Disable button while loading
+    viewButton.disabled = true;
+    viewButton.textContent = '⏳ Loading...';
+    
+    try {
+        // Display the transcription
+        const content = transcription || 'No transcription available';
+        
+        contentDisplay.innerHTML = `
+            <div class="content-header">
+                <span class="content-info">Transcribed Text</span>
+            </div>
+            <pre class="document-content-text">${escapeHtml(content)}</pre>
+        `;
+        
+        // Change button to hide
+        viewButton.textContent = '🔼 Hide Transcription';
+        
+    } catch (error) {
+        console.error('Error displaying transcription:', error);
+        contentDisplay.innerHTML = `<div class="error-message">Error displaying transcription: ${escapeHtml(error.message)}</div>`;
+    } finally {
+        viewButton.disabled = false;
+    }
+}
+
+// Toggle original image display (for photos and scanned documents)
+async function toggleImage(filePath) {
+    const contentSection = document.getElementById('documentContentSection');
+    const contentDisplay = document.getElementById('documentContentDisplay');
+    const viewButton = document.getElementById('viewOriginalImage');
+    
+    // Check if already visible
+    if (contentSection.style.display === 'block' && viewButton.textContent.includes('Hide')) {
+        // Hide it
+        contentSection.style.display = 'none';
+        viewButton.textContent = '🖼️ View Original Image';
+        return;
+    }
+    
+    // Show the section
+    contentSection.style.display = 'block';
+    contentDisplay.innerHTML = '<div class="spinner"></div>';
+    
+    // Disable button while loading
+    viewButton.disabled = true;
+    viewButton.textContent = '⏳ Loading...';
+    
+    try {
+        // Remove leading slash to avoid double-slash in URL
+        const cleanPath = filePath.startsWith('/') ? filePath.substring(1) : filePath;
+        const url = `${window.app.API_BASE_URL}/documents/image/${cleanPath}`;
+        
+        console.log('Fetching image:', {
+            original_path: filePath,
+            clean_path: cleanPath,
+            full_url: url
+        });
+        
+        // Create image element
+        const img = new Image();
+        img.className = 'document-image-display';
+        img.alt = 'Document image';
+        
+        // Set up load handlers
+        img.onload = () => {
+            contentDisplay.innerHTML = '';
+            contentDisplay.appendChild(img);
+            
+            // Change button to hide
+            viewButton.textContent = '🔼 Hide Image';
+            viewButton.disabled = false;
+        };
+        
+        img.onerror = () => {
+            contentDisplay.innerHTML = `<div class="error-message">Error loading image</div>`;
+            viewButton.disabled = false;
+            viewButton.textContent = '🖼️ View Original Image';
+        };
+        
+        // Set the source to start loading
+        img.src = url;
+        
+    } catch (error) {
+        console.error('Error loading image:', error);
+        contentDisplay.innerHTML = `<div class="error-message">Error loading image: ${escapeHtml(error.message)}</div>`;
+        viewButton.disabled = false;
+        viewButton.textContent = '🖼️ View Original Image';
+    }
+}
+
 // Fallback function to show document data from the list view when detail fetch fails
 function showDocumentFromListData(doc, modalBody) {
     const metadata = doc.metadata || {};
@@ -477,6 +759,27 @@ function showDocumentFromListData(doc, modalBody) {
                         📄 View Original Document
                     </button>
                 </div>
+            </div>
+            
+            <div class="detail-section document-actions">
+                <h3>Review & Flags</h3>
+                <div style="display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 10px;">
+                    <button id="toggleReviewBtn" class="btn review-toggle-button" data-reviewed="${doc.reviewed || false}">
+                        ${doc.reviewed ? '✓ Reviewed' : 'Mark as Reviewed'}
+                    </button>
+                </div>
+                <div class="flag-selector">
+                    <label style="font-weight: bold; display: block; margin-bottom: 5px;">Flag:</label>
+                    <div style="display: flex; gap: 5px; flex-wrap: wrap;">
+                        <button class="btn flag-btn ${doc.flag === 'important' ? 'active' : ''}" data-flag="important">⭐ Important</button>
+                        <button class="btn flag-btn ${doc.flag === 'needs-review' ? 'active' : ''}" data-flag="needs-review">🔍 Needs Review</button>
+                        <button class="btn flag-btn ${doc.flag === 'follow-up' ? 'active' : ''}" data-flag="follow-up">📌 Follow-up</button>
+                        <button class="btn flag-btn ${!doc.flag ? 'active' : ''}" data-flag="none">Clear Flag</button>
+                    </div>
+                </div>
+            </div>
+            
+            <div class="detail-section">
                 <h3>Summary</h3>
                 <p>${escapeHtml(doc.summary || 'No summary available')}</p>
             </div>
@@ -530,6 +833,52 @@ function showDocumentFromListData(doc, modalBody) {
     document.getElementById('viewDocumentContent').addEventListener('click', () => {
         viewDocumentContent(doc.file_path);
     });
+    
+    // Add event listener for review toggle button
+    document.getElementById('toggleReviewBtn').addEventListener('click', async (e) => {
+        const btn = e.target;
+        const currentReviewed = btn.dataset.reviewed === 'true';
+        const newReviewed = !currentReviewed;
+        
+        const success = await updateDocumentReviewStatus(doc.file_path, newReviewed);
+        if (success) {
+            btn.dataset.reviewed = newReviewed;
+            btn.textContent = newReviewed ? '✓ Reviewed' : 'Mark as Reviewed';
+            
+            // Update document in allDocuments array
+            const docIndex = allDocuments.findIndex(d => d.file_path === doc.file_path);
+            if (docIndex !== -1) {
+                allDocuments[docIndex].reviewed = newReviewed;
+            }
+            
+            // Reload documents to refresh the list
+            await loadDocuments();
+        }
+    });
+    
+    // Add event listeners for flag buttons
+    document.querySelectorAll('.flag-btn').forEach(btn => {
+        btn.addEventListener('click', async (e) => {
+            const clickedBtn = e.target;
+            const flagValue = clickedBtn.dataset.flag === 'none' ? null : clickedBtn.dataset.flag;
+            
+            const success = await updateDocumentFlag(doc.file_path, flagValue);
+            if (success) {
+                // Update active state
+                document.querySelectorAll('.flag-btn').forEach(b => b.classList.remove('active'));
+                clickedBtn.classList.add('active');
+                
+                // Update document in allDocuments array
+                const docIndex = allDocuments.findIndex(d => d.file_path === doc.file_path);
+                if (docIndex !== -1) {
+                    allDocuments[docIndex].flag = flagValue;
+                }
+                
+                // Reload documents to refresh the list
+                await loadDocuments();
+            }
+        });
+    });
 }
 
 // Close modal
@@ -555,6 +904,62 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     });
 });
+
+// Update document review status
+async function updateDocumentReviewStatus(filePath, reviewed) {
+    try {
+        // Use the path as-is; Flask's <path:> converter handles it
+        const response = await fetch(`${window.app.API_BASE_URL}/simple/document${filePath}/review`, {
+            method: 'PATCH',
+            headers: {
+                'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({ reviewed })
+        });
+        
+        const data = await response.json();
+        
+        if (!response.ok || data.error) {
+            console.error('Error updating review status:', data.error);
+            alert(`Error updating review status: ${data.error || 'Unknown error'}`);
+            return false;
+        }
+        
+        return true;
+    } catch (error) {
+        console.error('Error updating review status:', error);
+        alert(`Error updating review status: ${error.message}`);
+        return false;
+    }
+}
+
+// Update document flag
+async function updateDocumentFlag(filePath, flag) {
+    try {
+        // Use the path as-is; Flask's <path:> converter handles it
+        const response = await fetch(`${window.app.API_BASE_URL}/simple/document${filePath}/flag`, {
+            method: 'PATCH',
+            headers: {
+                'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({ flag })
+        });
+        
+        const data = await response.json();
+        
+        if (!response.ok || data.error) {
+            console.error('Error updating flag:', data.error);
+            alert(`Error updating flag: ${data.error || 'Unknown error'}`);
+            return false;
+        }
+        
+        return true;
+    } catch (error) {
+        console.error('Error updating flag:', error);
+        alert(`Error updating flag: ${error.message}`);
+        return false;
+    }
+}
 
 // Helper functions
 function escapeHtml(text) {

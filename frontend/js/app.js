@@ -3,7 +3,7 @@
 const API_BASE_URL = `http://${window.location.hostname}:4456`;
 
 // Global state
-let currentView = 'graph';
+let currentView = 'library';
 let statsRefreshInterval = null;
 
 // Initialize application
@@ -23,13 +23,8 @@ document.addEventListener('DOMContentLoaded', () => {
     statsRefreshInterval = setInterval(loadStats, 10000); // Refresh every 10 seconds
     
     // Initialize views
-    initializeGraphView();
-    initializeTimelineView();
-    initializeSearchView();
     initializeLibraryView();
     initializeSimpleProcessingView();
-    initializeProgressView();
-    initializeAnnotationView();
 });
 
 // Navigation
@@ -64,11 +59,7 @@ function switchView(viewName) {
         currentView = viewName;
         
         // Trigger view-specific initialization
-        if (viewName === 'graph') {
-            refreshGraph();
-        } else if (viewName === 'timeline') {
-            refreshTimeline();
-        } else if (viewName === 'simple') {
+        if (viewName === 'simple') {
             // Check status immediately when switching to simple view
             if (window.simpleProcessing && window.simpleProcessing.checkSimpleProcessingStatus) {
                 window.simpleProcessing.checkSimpleProcessingStatus();
@@ -90,13 +81,6 @@ async function loadStats() {
         
         if (data.database) {
             document.getElementById('docCount').textContent = data.database.documents || 0;
-            
-            const totalEntities = (data.database.persons || 0) + 
-                                 (data.database.organizations || 0) + 
-                                 (data.database.events || 0) + 
-                                 (data.database.locations || 0);
-            document.getElementById('entityCount').textContent = totalEntities;
-            document.getElementById('relCount').textContent = data.database.relationships || 0;
         }
     } catch (error) {
         console.error('Error loading stats:', error);

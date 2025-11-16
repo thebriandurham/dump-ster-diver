@@ -508,38 +508,25 @@ class Neo4jClient:
     # ===== Graph Operations =====
     
     def get_graph_data(self, confidence_threshold: float = 0.5) -> Dict[str, Any]:
-        """Get complete graph data for visualization"""
+        """Get node-only graph data for visualization (no relationships)"""
         with self.driver.session() as session:
-            # Get nodes
+            # Get nodes with document mention counts
             nodes_query = """
             MATCH (n)
             WHERE (n:Person OR n:Organization OR n:Event OR n:Location)
               AND n.confidence >= $confidence_threshold
-            OPTIONAL MATCH (n)-[r]-()
-            WITH n, labels(n) as node_labels, count(r) as degree
+            OPTIONAL MATCH (n)-[:EXTRACTED_FROM]->(d:Document)
+            WITH n, labels(n) as node_labels, count(DISTINCT d) as doc_mentions
             RETURN elementId(n) as id, n.name as name, node_labels[0] as type,
-                   n.confidence as confidence, degree
+                   n.confidence as confidence, doc_mentions
+            ORDER BY doc_mentions DESC
+            LIMIT 500
             """
             
             nodes_result = session.run(nodes_query, confidence_threshold=confidence_threshold)
             nodes = [dict(record) for record in nodes_result]
             
-            # Get edges
-            edges_query = """
-            MATCH (source)-[r]->(target)
-            WHERE (source:Person OR source:Organization OR source:Event OR source:Location)
-              AND (target:Person OR target:Organization OR target:Event OR target:Location)
-              AND source.confidence >= $confidence_threshold
-              AND target.confidence >= $confidence_threshold
-              AND type(r) <> 'EXTRACTED_FROM'
-            RETURN elementId(source) as source_id, elementId(target) as target_id,
-                   type(r) as type, r.confidence as confidence
-            """
-            
-            edges_result = session.run(edges_query, confidence_threshold=confidence_threshold)
-            edges = [dict(record) for record in edges_result]
-            
-            return {'nodes': nodes, 'edges': edges}
+            return {'nodes': nodes}
     
     # ===== Search Operations =====
     
@@ -699,13 +686,16 @@ class Neo4jClient:
     def create_simple_document(self, file_path: str, file_name: str, summary: str, 
                                tags: List[str], metadata: Dict[str, Any] = None,
                                file_size: int = 0, file_hash: str = None,
-                               document_type: str = 'document') -> str:
+                               document_type: str = 'document', reviewed: bool = False,
+                               flag: Optional[str] = None) -> str:
         """
         Create a simple document node with summary and tags.
         This is for the alternate processing flow.
         
         Args:
             document_type: Meta classification like 'email', 'text', 'image', 'pdf', 'imessage'
+            reviewed: User review tracking (default: False)
+            flag: Flag type: "important", "needs-review", "follow-up", or None
         """
         with self.driver.session() as session:
             query = """
@@ -718,7 +708,9 @@ class Neo4jClient:
                 d.status = 'completed',
                 d.metadata = $metadata,
                 d.processing_mode = 'simple',
-                d.document_type = $document_type
+                d.document_type = $document_type,
+                d.reviewed = $reviewed,
+                d.flag = $flag
             WITH d
             UNWIND $tags as tag_name
             MERGE (t:Tag {name: tag_name})
@@ -735,7 +727,9 @@ class Neo4jClient:
                 tags=tags,
                 processing_timestamp=datetime.utcnow().isoformat(),
                 metadata=json.dumps(metadata) if metadata else '{}',
-                document_type=document_type
+                document_type=document_type,
+                reviewed=reviewed,
+                flag=flag
             )
             
             record = result.single()
@@ -744,14 +738,17 @@ class Neo4jClient:
             return doc_id
     
     def get_simple_documents(self, tag: Optional[str] = None, document_type: Optional[str] = None, 
+                           review_status: Optional[str] = None, flag_filter: Optional[str] = None,
                            limit: int = 1000) -> List[Dict[str, Any]]:
         """
-        Get simple documents with optional tag and/or document_type filter.
-        Returns documents with their summaries, tags, and document_type.
+        Get simple documents with optional filters.
+        Returns documents with their summaries, tags, document_type, review status, and flags.
         
         Args:
             tag: Optional tag name to filter by
             document_type: Optional document type to filter by (email, text, image, pdf, imessage)
+            review_status: Optional review filter ("reviewed", "unreviewed", "all" or None)
+            flag_filter: Optional flag filter ("important", "needs-review", "follow-up", "flagged", "unflagged", "all" or None)
         """
         with self.driver.session() as session:
             # Build query based on filters
@@ -761,6 +758,24 @@ class Neo4jClient:
             if document_type:
                 where_clauses.append("d.document_type = $document_type")
                 params['document_type'] = document_type
+            
+            # Add review status filter
+            if review_status == "reviewed":
+                where_clauses.append("d.reviewed = true")
+            elif review_status == "unreviewed":
+                where_clauses.append("(d.reviewed = false OR d.reviewed IS NULL)")
+            
+            # Add flag filter
+            if flag_filter == "important":
+                where_clauses.append("d.flag = 'important'")
+            elif flag_filter == "needs-review":
+                where_clauses.append("d.flag = 'needs-review'")
+            elif flag_filter == "follow-up":
+                where_clauses.append("d.flag = 'follow-up'")
+            elif flag_filter == "flagged":
+                where_clauses.append("d.flag IS NOT NULL")
+            elif flag_filter == "unflagged":
+                where_clauses.append("d.flag IS NULL")
             
             where_clause = " AND ".join(where_clauses)
             
@@ -777,6 +792,8 @@ class Neo4jClient:
                        d.file_size as file_size,
                        d.metadata as metadata,
                        d.document_type as document_type,
+                       d.reviewed as reviewed,
+                       d.flag as flag,
                        tags
                 ORDER BY d.processing_timestamp DESC
                 LIMIT $limit
@@ -796,6 +813,8 @@ class Neo4jClient:
                        d.file_size as file_size,
                        d.metadata as metadata,
                        d.document_type as document_type,
+                       d.reviewed as reviewed,
+                       d.flag as flag,
                        tags
                 ORDER BY d.processing_timestamp DESC
                 LIMIT $limit
@@ -811,6 +830,8 @@ class Neo4jClient:
                     'processing_timestamp': record['processing_timestamp'],
                     'file_size': record['file_size'],
                     'document_type': record['document_type'] or 'document',
+                    'reviewed': record['reviewed'] if record['reviewed'] is not None else False,
+                    'flag': record['flag'],
                     'tags': record['tags'] or []
                 }
                 
@@ -826,6 +847,62 @@ class Neo4jClient:
                 documents.append(doc_data)
             
             return documents
+    
+    def update_document_review_status(self, file_path: str, reviewed: bool) -> bool:
+        """
+        Update the review status of a document.
+        
+        Args:
+            file_path: Document file path
+            reviewed: Review status (True/False)
+            
+        Returns:
+            True if successful, False otherwise
+        """
+        with self.driver.session() as session:
+            query = """
+            MATCH (d:Document {file_path: $file_path})
+            SET d.reviewed = $reviewed
+            RETURN d
+            """
+            
+            result = session.run(query, file_path=file_path, reviewed=reviewed)
+            record = result.single()
+            
+            if record:
+                logger.debug(f"Updated review status for {file_path}: {reviewed}")
+                return True
+            else:
+                logger.warning(f"Document not found: {file_path}")
+                return False
+    
+    def update_document_flag(self, file_path: str, flag: Optional[str]) -> bool:
+        """
+        Update the flag status of a document.
+        
+        Args:
+            file_path: Document file path
+            flag: Flag type ("important", "needs-review", "follow-up", or None to clear)
+            
+        Returns:
+            True if successful, False otherwise
+        """
+        with self.driver.session() as session:
+            query = """
+            MATCH (d:Document {file_path: $file_path})
+            SET d.flag = $flag
+            RETURN d
+            """
+            
+            result = session.run(query, file_path=file_path, flag=flag)
+            record = result.single()
+            
+            if record:
+                logger.debug(f"Updated flag for {file_path}: {flag}")
+                return True
+            else:
+                logger.warning(f"Document not found: {file_path}")
+                return False
     
     def get_all_tags(self) -> List[Dict[str, Any]]:
         """Get all tags with document counts"""

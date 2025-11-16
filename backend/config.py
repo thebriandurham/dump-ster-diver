@@ -12,7 +12,7 @@ class Config:
     # Ollama Configuration
     OLLAMA_HOST = os.getenv('OLLAMA_HOST', 'http://host.docker.internal:11434')
     TEXT_MODEL = os.getenv('TEXT_MODEL', 'qwen3:4b-instruct')  # Best balance of speed and quality
-    VISION_MODEL = os.getenv('VISION_MODEL', 'qwen3-vl:8b')
+    VISION_MODEL = os.getenv('VISION_MODEL', 'gemma3:4b')
     
     # Processing Configuration
     CONFIDENCE_THRESHOLD = float(os.getenv('CONFIDENCE_THRESHOLD', '0.5'))

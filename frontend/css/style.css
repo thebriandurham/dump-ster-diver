@@ -1137,6 +1137,9 @@ body.dark-mode .header-stats .stat-value {
 }
 
 .document-card-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
     margin-bottom: 8px;
 }
 
@@ -1172,6 +1175,167 @@ body.dark-mode .header-stats .stat-value {
     font-size: 9px;
     font-weight: bold;
     color: #000;
+}
+
+/* Document Card Status Indicators */
+.document-status-indicators {
+    display: flex;
+    gap: 4px;
+    align-items: center;
+}
+
+.status-badge {
+    display: inline-block;
+    padding: 2px 6px;
+    border-radius: 3px;
+    font-size: 12px;
+    line-height: 1;
+}
+
+.status-badge.reviewed {
+    background: #008000;
+    color: #fff;
+    font-weight: bold;
+}
+
+.status-badge.flag-important {
+    background: #ff6b6b;
+    color: #fff;
+}
+
+.status-badge.flag-needs-review {
+    background: #4dabf7;
+    color: #fff;
+}
+
+.status-badge.flag-follow-up {
+    background: #ff922b;
+    color: #fff;
+}
+
+/* Document Card Visual States */
+.document-card.reviewed {
+    background: #f0f8f0;
+}
+
+.document-card.reviewed:hover {
+    background: #e6f4e6;
+}
+
+.document-card.flagged-important {
+    border-left: 4px solid #ff6b6b;
+}
+
+.document-card.flagged-needs-review {
+    border-left: 4px solid #4dabf7;
+}
+
+.document-card.flagged-follow-up {
+    border-left: 4px solid #ff922b;
+}
+
+/* Review and Flag Filter Buttons */
+.review-filter-list,
+.flag-filter-list {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+}
+
+.review-filter-button,
+.flag-filter-button {
+    background: #c0c0c0;
+    border-top: 2px solid #fff;
+    border-left: 2px solid #fff;
+    border-bottom: 2px solid #000;
+    border-right: 2px solid #000;
+    padding: 6px 10px;
+    cursor: pointer;
+    font-size: 11px;
+    text-align: left;
+    transition: all 0.1s;
+}
+
+.review-filter-button:hover,
+.flag-filter-button:hover {
+    background: #e0e0e0;
+}
+
+.review-filter-button.active,
+.flag-filter-button.active {
+    background: #000080;
+    color: #fff;
+    border-top: 2px solid #000;
+    border-left: 2px solid #000;
+    border-bottom: 2px solid #fff;
+    border-right: 2px solid #fff;
+}
+
+/* Modal Document Actions */
+.document-actions {
+    background: #f0f0f0;
+    padding: 10px;
+    border: 2px solid #808080;
+}
+
+.review-toggle-button {
+    background: #c0c0c0;
+    border-top: 2px solid #fff;
+    border-left: 2px solid #fff;
+    border-bottom: 2px solid #000;
+    border-right: 2px solid #000;
+    padding: 8px 16px;
+    cursor: pointer;
+    font-size: 11px;
+    font-weight: bold;
+    transition: all 0.1s;
+}
+
+.review-toggle-button:hover {
+    background: #e0e0e0;
+}
+
+.review-toggle-button:active {
+    border-top: 2px solid #000;
+    border-left: 2px solid #000;
+    border-bottom: 2px solid #fff;
+    border-right: 2px solid #fff;
+}
+
+.flag-selector {
+    margin-top: 10px;
+}
+
+.flag-btn {
+    background: #c0c0c0;
+    border-top: 2px solid #fff;
+    border-left: 2px solid #fff;
+    border-bottom: 2px solid #000;
+    border-right: 2px solid #000;
+    padding: 6px 12px;
+    cursor: pointer;
+    font-size: 11px;
+    transition: all 0.1s;
+}
+
+.flag-btn:hover {
+    background: #e0e0e0;
+}
+
+.flag-btn.active {
+    background: #000080;
+    color: #fff;
+    border-top: 2px solid #000;
+    border-left: 2px solid #000;
+    border-bottom: 2px solid #fff;
+    border-right: 2px solid #fff;
+}
+
+.flag-btn:active {
+    border-top: 2px solid #000;
+    border-left: 2px solid #000;
+    border-bottom: 2px solid #fff;
+    border-right: 2px solid #fff;
 }
 
 /* Modal */
@@ -1415,4 +1579,33 @@ body.dark-mode .content-info {
 
 body.dark-mode .document-content-text {
     color: #e0e0e0;
+}
+
+/* Image Display Styles */
+.document-image-display {
+    max-width: 100%;
+    height: auto;
+    display: block;
+    margin: 0 auto;
+    border: 2px solid #c0c0c0;
+    border-radius: 4px;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+}
+
+body.dark-mode .document-image-display {
+    border-color: #555;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+}
+
+/* Transcription Display - inherits from document-content-text but can be customized */
+.transcription-display {
+    background: #fefefe;
+    padding: 15px;
+    border-left: 4px solid #0066cc;
+    margin: 10px 0;
+}
+
+body.dark-mode .transcription-display {
+    background: #1a1a1a;
+    border-left-color: #0099ff;
 }
